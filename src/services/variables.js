@@ -17,6 +17,7 @@ async function replaceVariables(text, context) {
     '{SALDO_COMISSAO}': context.commissionBalance || '0,00',
     '{ID_DA_COMPRA}': context.purchaseId || '',
     '{ID_DO_PAGAMENTO}': context.paymentId || '',
+    '{VALOR_DO_PAGAMENTO}': context.paymentValue || '',
     '{CODIGO_PIX}': context.pixCode || '',
     '{EMAIL_DO_USUARIO}': context.maskedEmail || '',
     '{NOME_SERVIÇO}': context.serviceName || '',
@@ -25,6 +26,8 @@ async function replaceVariables(text, context) {
     '{EMOJI_PRODUTO}': context.productEmoji || '',
     '{DATA_ABASTECIMENTO}': context.restockDate || '',
     '{DATA_VALIDADE}': context.validityDate || '',
+    '{DATA_VENCIMENTO}': context.validityDate || '',
+    '{HORA_VENCIMENTO}': context.validityTime || '',
     '{DATA_COMPRA}': context.purchaseDate || ''
   };
 
