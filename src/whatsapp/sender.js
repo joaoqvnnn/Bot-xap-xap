@@ -1,4 +1,5 @@
 // src/whatsapp/sender.js
+const { sendButtons, sendInteractiveMessage } = require('gifted-btns');
 
 function extractText(msg) {
   if (!msg || !msg.message) return '';
@@ -35,31 +36,34 @@ function getSelectedButtonId(msg) {
   return null;
 }
 
-function buildNativeFlowButtons(buttons) {
+function buildGiftedButtons(buttons) {
   const list = [];
   for (const btn of buttons) {
     const a = btn.action_data || {};
     if (btn.type === 'reply') {
       list.push({
-        type: 'quick_reply',
         id: a.callback || btn.label,
         text: btn.label
       });
     } else if (btn.type === 'link' && a.url) {
       list.push({
-        type: 'cta_url',
-        text: btn.label,
-        url: a.url
+        name: 'cta_url',
+        buttonParamsJson: JSON.stringify({
+          display_text: btn.label,
+          url: a.url,
+          merchant_url: a.url
+        })
       });
     } else if (btn.type === 'copy') {
       list.push({
-        type: 'cta_copy',
-        text: btn.label,
-        copy_code: a.copy || ''
+        name: 'cta_copy',
+        buttonParamsJson: JSON.stringify({
+          display_text: btn.label,
+          copy_code: a.copy || ''
+        })
       });
     } else if (btn.type === 'flow' || btn.type === 'list') {
       list.push({
-        type: 'quick_reply',
         id: a.callback || `action_${btn.order_index}`,
         text: btn.label
       });
@@ -69,21 +73,19 @@ function buildNativeFlowButtons(buttons) {
 }
 
 async function sendMessageWithButtons(sock, jid, text, buttons) {
-  const nativeButtons = buildNativeFlowButtons(buttons || []);
+  const list = buttons || [];
+  const giftedButtons = buildGiftedButtons(list);
 
-  if (nativeButtons.length > 0) {
+  if (giftedButtons.length > 0) {
     try {
-      return await sock.sendMessage(jid, {
-        interactive: {
-          body: text,
-          footer: 'Selecione uma opção',
-          nativeFlow: {
-            buttons: nativeButtons
-          }
-        }
+      return await sendButtons(sock, jid, {
+        title: '', // header opcional
+        text: text,
+        footer: 'Selecione uma opção',
+        buttons: giftedButtons
       });
     } catch (err) {
-      console.error('[sender] interactive error:', err.message);
+      console.error('[sender] gifted-btns error:', err.message);
     }
   }
 
