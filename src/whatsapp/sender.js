@@ -16,6 +16,18 @@ function extractText(msg) {
   );
 }
 
+function getNativeFlowParams(msg) {
+  if (!msg || !msg.message) return null;
+  const m = msg.message;
+  const paramsJson = m.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson;
+  if (!paramsJson) return null;
+  try {
+    return JSON.parse(paramsJson);
+  } catch (e) {
+    return null;
+  }
+}
+
 function getSelectedButtonId(msg) {
   if (!msg || !msg.message) return null;
   const m = msg.message;
@@ -24,13 +36,9 @@ function getSelectedButtonId(msg) {
   if (m.listResponseMessage?.singleSelectReply?.selectedRowId) return m.listResponseMessage.singleSelectReply.selectedRowId;
   if (m.templateButtonReplyMessage?.selectedId) return m.templateButtonReplyMessage.selectedId;
 
-  if (m.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson) {
-    try {
-      const params = JSON.parse(m.interactiveResponseMessage.nativeFlowResponseMessage.paramsJson);
-      return params.id || params.selected_id || params.flow_token || null;
-    } catch (e) {
-      return null;
-    }
+  const params = getNativeFlowParams(msg);
+  if (params) {
+    return params.id || params.selected_id || params.flow_token || params.action || null;
   }
 
   return null;
@@ -70,11 +78,40 @@ function buildGiftedButtons(buttons) {
           copy_code: a.copy || ''
         })
       });
-    } else if (btn.type === 'flow' || btn.type === 'list') {
-      list.push({
-        id: a.callback || `action_${btn.order_index}`,
-        text: btn.label
-      });
+    } else if (btn.type === 'flow') {
+      if (a.flow_id) {
+        list.push({
+          name: 'flow',
+          buttonParamsJson: JSON.stringify({
+            flow_message_version: '3',
+            flow_token: a.flow_token || `flow_${btn.order_index}_${Date.now()}`,
+            flow_id: a.flow_id,
+            flow_cta: btn.label,
+            flow_action: a.flow_action || 'navigate',
+            flow_action_payload: a.flow_action_payload || {}
+          })
+        });
+      } else if (a.callback) {
+        list.push({
+          id: a.callback,
+          text: btn.label
+        });
+      }
+    } else if (btn.type === 'list') {
+      if (Array.isArray(a.sections) && a.sections.length) {
+        list.push({
+          name: 'single_select',
+          buttonParamsJson: JSON.stringify({
+            title: a.title || btn.label,
+            sections: a.sections
+          })
+        });
+      } else if (a.callback) {
+        list.push({
+          id: a.callback,
+          text: btn.label
+        });
+      }
     }
   }
   return list;
@@ -99,4 +136,9 @@ async function sendMessageWithButtons(sock, jid, text, buttons) {
   return await sock.sendMessage(jid, { text });
 }
 
-module.exports = { sendMessageWithButtons, extractText, getSelectedButtonId };
+module.exports = {
+  sendMessageWithButtons,
+  extractText,
+  getSelectedButtonId,
+  getNativeFlowParams
+};
