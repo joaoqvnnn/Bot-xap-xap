@@ -6,6 +6,7 @@ const whatsapp = require('./whatsapp/connection');
 const telegram = require('./telegram/admin');
 const module1 = require('./modules/module1');
 const module2 = require('./modules/module2');
+const module3 = require('./modules/module3');
 
 async function main() {
   console.log('[boot] iniciando...');
@@ -14,6 +15,7 @@ async function main() {
   console.log('[boot] banco pronto');
 
   await module2.init();
+  await module3.init();
 
   telegram.init(whatsapp);
 
