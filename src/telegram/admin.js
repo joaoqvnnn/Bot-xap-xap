@@ -378,6 +378,12 @@ function init(whatsappModule) {
             `⏳ Você tem <b>5 minutos</b> para concluir a conexão.`,
           { parse_mode: 'HTML' }
         );
+      } else if (event === 'fallback_qr') {
+        await bot.sendMessage(
+          adminId,
+          `⚠️ Código de pareamento indisponível (<code>${escapeHtml(errorMsg)}</code>).\n\n📱 Enviando <b>QR Code</b> como alternativa. Escaneie a imagem abaixo.`,
+          { parse_mode: 'HTML' }
+        );
       } else if (event === 'timeout') {
         await bot.sendMessage(
           adminId,
