@@ -43,7 +43,6 @@ function startHttpServer() {
 async function main() {
   console.log('[boot] iniciando...');
 
-  // IMPORTANTE: registrar o handler de mensagens ANTES de qualquer start()
   whatsapp.setMessageHandler(async (sock, msg) => {
     try {
       await module1.handleMessage(sock, msg);
