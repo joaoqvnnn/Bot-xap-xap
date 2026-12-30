@@ -22,6 +22,7 @@ async function replaceVariables(text, context) {
     '{CODIGO_PIX}': context.pixCode || '',
     '{EMAIL_DO_USUARIO}': context.maskedEmail || '',
     '{NOME_SERVIÇO}': context.serviceName || '',
+    '{NOME_PRODUTO}': context.productName || context.serviceName || '',
     '{VALOR}': context.value || '0,00',
     '{ESTOQUE}': context.stock || '0',
     '{EMOJI_PRODUTO}': context.productEmoji || '',
@@ -38,7 +39,10 @@ async function replaceVariables(text, context) {
     '{nome_do_indicador}': context.indicadorName || '',
     '{nome_do_indicado}': context.indicadoName || '',
     '{TIPO_OPERACAO}': context.tipoOperacao || '',
-    '{VALOR_COMISSAO}': context.valorComissao || ''
+    '{VALOR_COMISSAO}': context.valorComissao || '',
+    '{QTD_MARCADOS}': String(context.qtdMarcados || 0),
+    '{QTD_ATIVOS}': String(context.qtdAtivos || 0),
+    '{PRODUCT_LIST}': context.productList || '(nenhum)'
   };
 
   let result = text;
