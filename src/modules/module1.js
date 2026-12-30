@@ -14,7 +14,11 @@ async function resolveButtons(buttons) {
     const action = { ...(btn.action_data || {}) };
     if (btn.type === 'link' && action.url_setting) {
       const url = await messagesService.getSetting(action.url_setting);
-      action.url = url || '';
+      if (url && /^https?:\/\//i.test(url.trim())) {
+        action.url = url.trim();
+      } else {
+        action.url = '';
+      }
     }
     resolved.push({ ...btn, action_data: action });
   }
