@@ -1,6 +1,7 @@
 // src/router.js
 const messageHandlers = [];
 const buttonHandlers = [];
+const buttonPrefixHandlers = [];
 
 function registerMessage(state, handler) {
   messageHandlers.push({ state, handler });
@@ -8,6 +9,10 @@ function registerMessage(state, handler) {
 
 function registerButton(buttonId, handler) {
   buttonHandlers.push({ buttonId, handler });
+}
+
+function registerButtonPrefix(prefix, handler) {
+  buttonPrefixHandlers.push({ prefix, handler });
 }
 
 async function routeMessage(sock, jid, user, msg) {
@@ -35,7 +40,17 @@ async function routeButton(sock, jid, user, buttonId) {
       }
     }
   }
+  for (const h of buttonPrefixHandlers) {
+    if (buttonId && buttonId.startsWith(h.prefix)) {
+      try {
+        await h.handler(sock, jid, user, buttonId);
+        return true;
+      } catch (err) {
+        console.error(`[router] prefix button handler error (prefix=${h.prefix}):`, err.message);
+      }
+    }
+  }
   return false;
 }
 
-module.exports = { registerMessage, registerButton, routeMessage, routeButton };
+module.exports = { registerMessage, registerButton, registerButtonPrefix, routeMessage, routeButton };
