@@ -16,7 +16,7 @@ function escapeHtml(value) {
 }
 
 function formatPairingCode(code) {
-  const raw = String(code || '').replace(/[^A-Za-z0-9]/g, '');
+  const raw = String(code || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
   if (raw.length === 8) return `${raw.slice(0, 4)}-${raw.slice(4)}`;
   return raw;
 }
@@ -50,7 +50,6 @@ function init(whatsappModule) {
 
   bot.onText(/\/start/, async (msg) => {
     if (!isAdmin(msg)) return;
-
     const status = escapeHtml(whatsapp.getStatus());
 
     await bot.sendMessage(
@@ -86,10 +85,10 @@ function init(whatsappModule) {
 
   async function startPairing(numberArg) {
     const digits = String(numberArg || config.pairPhone || '').replace(/[^\d]/g, '');
-    if (!digits) {
+    if (!digits || digits.length < 10) {
       await bot.sendMessage(
         adminId,
-        '❌ Informe o número. Exemplo:\n<code>/connect 573180771569</code>\n\nOu defina <code>PAIR_PHONE</code> no .env para usar /connect direto.',
+        '❌ Informe o número no formato internacional (só dígitos).\nExemplo:\n<code>/connect 5544999564227</code>',
         { parse_mode: 'HTML' }
       );
       return;
@@ -131,7 +130,7 @@ function init(whatsappModule) {
     await startPairing(match && match[1]);
   });
 
-  bot.onText(/\/logout/, async (msg) => {
+  bot.onText(/^\/(logout|desconectar)$/, async (msg) => {
     if (!isAdmin(msg)) return;
     const sock = whatsapp.getSocket();
     if (sock) {
@@ -382,13 +381,13 @@ function init(whatsappModule) {
       } else if (event === 'timeout') {
         await bot.sendMessage(
           adminId,
-          `⌛ <b>Tempo esgotado (5 min).</b>\n\nO pareamento foi encerrado.\nUse <code>/connect ${escapeHtml(phone || '<número>')}</code> para gerar um novo código.`,
+          `⌛ <b>Tempo esgotado (5 min).</b>\n\nO pareamento foi encerrado.\nUse <code>/connect ${escapeHtml(phone || '<numero>')}</code> para gerar um novo código.`,
           { parse_mode: 'HTML' }
         );
       } else if (event === 'error') {
         await bot.sendMessage(
           adminId,
-          `❌ <b>Falha no pareamento:</b>\n<code>${escapeHtml(errorMsg || 'erro desconhecido')}</code>\n\nUse <code>/connect ${escapeHtml(phone || '<número>')}</code> para tentar novamente.`,
+          `❌ <b>Falha no pareamento:</b>\n<code>${escapeHtml(errorMsg || 'erro desconhecido')}</code>\n\nUse <code>/connect ${escapeHtml(phone || '<numero>')}</code> para tentar novamente.`,
           { parse_mode: 'HTML' }
         );
       }
