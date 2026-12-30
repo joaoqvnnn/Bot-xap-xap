@@ -26,7 +26,6 @@ let starting = false;
 let pairingMode = false;
 let pairingPhone = null;
 let pairingCodeRequested = false;
-let pairingCodeError = null;
 let pairingTimeoutHandle = null;
 let reconnectAttempts = 0;
 let reconnectTimer = null;
@@ -35,7 +34,6 @@ let suppressReconnect = false;
 const PAIRING_WINDOW_MS = 5 * 60 * 1000;
 const MAX_RECONNECT_ATTEMPTS = 10;
 const BASE_RECONNECT_DELAY_MS = 5000;
-const RATE_LIMIT_DELAY_MS = 5 * 60 * 1000;
 
 function setQRCallback(cb) { qrCallback = cb; }
 function setPairingCallback(cb) { pairingCallback = cb; }
@@ -73,7 +71,6 @@ function schedulePairingTimeout() {
     pairingMode = false;
     pairingPhone = null;
     pairingCodeRequested = false;
-    pairingCodeError = null;
     suppressReconnect = false;
     if (pairingCallback) {
       try { await pairingCallback(null, phone, 'timeout'); } catch {}
@@ -127,46 +124,22 @@ async function sendQRToTelegram(qr) {
 async function requestPairingCodeOnce(targetSock, phone) {
   if (pairingCodeRequested) return;
   pairingCodeRequested = true;
-  pairingCodeError = null;
-
-  // Aguarda 2 segundos para o socket estabilizar antes de pedir o código
   await sleep(2000);
 
   try {
     const code = await targetSock.requestPairingCode(phone);
     if (!pairingMode) return;
-
     schedulePairingTimeout();
-
     if (pairingCallback) {
       try { await pairingCallback(code, phone, 'code'); } catch {}
     }
   } catch (err) {
     const message = err?.message || String(err);
     console.error('[wa] requestPairingCode error:', message);
-
     pairingCodeRequested = false;
-    pairingCodeError = message;
-
-    // Se for rate-overlimit, agenda reconexão com backoff longo
-    if (message.includes('rate-overlimit')) {
-      if (pairingCallback) {
-        try { await pairingCallback(null, phone, 'rate_limit', message); } catch {}
-      }
-      // Fecha o socket atual e agenda nova tentativa após 5 minutos
-      cleanupSocket();
-      pairingMode = false;
-      pairingPhone = null;
-      clearPairingTimer();
-      scheduleReconnect(RATE_LIMIT_DELAY_MS);
-      return;
-    }
-
-    // Outros erros: informa e encerra o modo de pareamento
     pairingMode = false;
     pairingPhone = null;
     clearPairingTimer();
-
     if (pairingCallback) {
       try { await pairingCallback(null, phone, 'error', message); } catch {}
     }
@@ -179,12 +152,9 @@ function scheduleReconnect(delayMs) {
     console.error('[wa] max reconnect attempts reached, stopping');
     return;
   }
-
   reconnectAttempts++;
   const delay = delayMs || Math.min(BASE_RECONNECT_DELAY_MS * reconnectAttempts, 60000);
-
   console.log(`[wa] scheduling reconnect in ${delay}ms (attempt ${reconnectAttempts})`);
-
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
     if (status !== 'connected' && !pairingMode) {
@@ -201,17 +171,14 @@ async function start(options = {}) {
     pairingMode = true;
     pairingPhone = String(options.phoneNumber).replace(/[^\d]/g, '');
     pairingCodeRequested = false;
-    pairingCodeError = null;
     reconnectAttempts = 0;
   } else if (options && options.resetPairing) {
     pairingMode = false;
     pairingPhone = null;
     pairingCodeRequested = false;
-    pairingCodeError = null;
   }
 
   starting = true;
-
   try {
     if (!fs.existsSync(config.waSessionDir)) {
       fs.mkdirSync(config.waSessionDir, { recursive: true });
@@ -242,7 +209,6 @@ async function start(options = {}) {
 
       if (qr) {
         if (pairingMode && pairingPhone) {
-          // ✅ Só solicita o código UMA VEZ por socket
           if (!pairingCodeRequested) {
             requestPairingCodeOnce(sock, pairingPhone).catch((err) => {
               console.error('[wa] requestPairingCodeOnce fatal:', err.message);
@@ -250,7 +216,6 @@ async function start(options = {}) {
           }
           return;
         }
-
         status = 'awaiting_qr';
         await sendQRToTelegram(qr);
       }
@@ -264,14 +229,25 @@ async function start(options = {}) {
 
         if (connectionCallback) connectionCallback({ status, code });
 
+        // 515 = restartRequired: normal após pareamento. Reconecta imediatamente mantendo credenciais.
+        if (code === 515) {
+          console.log('[wa] 515 restartRequired -> reconnecting immediately with saved creds');
+          cleanupSocket();
+          pairingMode = false;
+          pairingPhone = null;
+          pairingCodeRequested = false;
+          reconnectAttempts = 0;
+          suppressReconnect = false;
+          scheduleReconnect(1500);
+          return;
+        }
+
         if (wasPairing) {
           const phone = pairingPhone;
           pairingMode = false;
           pairingPhone = null;
           pairingCodeRequested = false;
-          pairingCodeError = null;
           cleanupSocket();
-
           if (pairingCallback) {
             try {
               await pairingCallback(null, phone, 'error', `Conexão encerrada (${code || 'sem código'} ${reason}).`);
@@ -280,14 +256,6 @@ async function start(options = {}) {
           return;
         }
 
-        // Código 515 = restartRequired (normal após pareamento bem-sucedido)
-        if (code === 515) {
-          cleanupSocket();
-          scheduleReconnect(2000);
-          return;
-        }
-
-        // Logged out
         if (code === DisconnectReason.loggedOut) {
           cleanupSocket();
           safeRemoveSession();
@@ -297,7 +265,6 @@ async function start(options = {}) {
           return;
         }
 
-        // Erros transitórios (408, 428, 500, 503, 1006)
         if (code === 408 || code === 428 || code === 500 || code === 503 || code === 1006) {
           cleanupSocket();
           scheduleReconnect();
@@ -305,7 +272,6 @@ async function start(options = {}) {
         }
 
         cleanupSocket();
-
         if (!suppressReconnect) {
           scheduleReconnect(10000);
         }
@@ -317,11 +283,8 @@ async function start(options = {}) {
         pairingMode = false;
         pairingPhone = null;
         pairingCodeRequested = false;
-        pairingCodeError = null;
         suppressReconnect = false;
-
         console.log('[wa] connected');
-
         if (connectionCallback) connectionCallback({ status });
       }
     });
@@ -330,20 +293,16 @@ async function start(options = {}) {
 
     sock.ev.on('messages.upsert', async (m) => {
       if (m.type !== 'notify') return;
-
       for (const msg of m.messages) {
         if (!msg.message) continue;
         if (msg.key.fromMe) continue;
-
         const jid = msg.key.remoteJid;
         if (!jid) continue;
         if (isJidBroadcast(jid)) continue;
         if (isJidGroup(jid)) continue;
         if (isJidNewsletter(jid)) continue;
-
         const preview = getMessageText(msg);
         console.log(`[wa] message from=${jid} text=${JSON.stringify(preview.slice(0, 80))}`);
-
         if (messageHandler) {
           try {
             await messageHandler(sock, msg);
@@ -375,7 +334,6 @@ async function requestPairing(phoneNumber) {
   pairingMode = true;
   pairingPhone = digits;
   pairingCodeRequested = false;
-  pairingCodeError = null;
   reconnectAttempts = 0;
   status = 'disconnected';
   suppressReconnect = false;
