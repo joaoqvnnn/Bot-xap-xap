@@ -59,6 +59,7 @@ async function handleVerifyClick(sock, jid, user) {
       await usersService.markVerified(jid);
       const updated = await usersService.getUserByJid(jid);
       await sendMessageKey(sock, jid, 'welcome', buildContext(updated));
+      await router.runPostVerifyHooks(sock, jid, updated);
       return;
     }
 
@@ -107,6 +108,9 @@ async function handleMessage(sock, msg) {
   }
 
   const buttonId = sender.getSelectedButtonId(msg);
+
+  const preHandled = await router.runPreMessageHandlers(sock, jid, user, msg);
+  if (preHandled) return;
 
   if (!user.is_verified) {
     if (buttonId === 'verify_participation') {
