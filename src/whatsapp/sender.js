@@ -122,14 +122,39 @@ async function sendMessageWithButtons(sock, jid, text, buttons) {
   const gifted = buildGiftedButtons(list);
 
   if (gifted.length > 0) {
-    try {
-      return await sendButtons(sock, jid, {
-        text: text,
-        footer: 'Selecione uma opção',
-        buttons: gifted
-      });
-    } catch (err) {
-      console.error('[sender] gifted-btns error:', err.message);
+    const chunks = [];
+    for (let i = 0; i < gifted.length; i += 3) {
+      chunks.push(gifted.slice(i, i + 3));
+    }
+
+    if (chunks.length === 1) {
+      try {
+        return await sendButtons(sock, jid, {
+          text: text,
+          footer: 'Selecione uma opção',
+          buttons: chunks[0]
+        });
+      } catch (err) {
+        console.error('[sender] gifted-btns error:', err.message);
+      }
+    } else {
+      try {
+        await sendButtons(sock, jid, {
+          text: text,
+          footer: 'Selecione uma opção',
+          buttons: chunks[0]
+        });
+        for (let c = 1; c < chunks.length; c++) {
+          await sendButtons(sock, jid, {
+            text: 'Mais opções:',
+            footer: 'Selecione uma opção',
+            buttons: chunks[c]
+          });
+        }
+        return;
+      } catch (err) {
+        console.error('[sender] gifted-btns multi error:', err.message);
+      }
     }
   }
 
