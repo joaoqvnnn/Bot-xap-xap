@@ -2,6 +2,8 @@
 const messageHandlers = [];
 const buttonHandlers = [];
 const buttonPrefixHandlers = [];
+const preMessageHandlers = [];
+const postVerifyHooks = [];
 
 function registerMessage(state, handler) {
   messageHandlers.push({ state, handler });
@@ -13,6 +15,36 @@ function registerButton(buttonId, handler) {
 
 function registerButtonPrefix(prefix, handler) {
   buttonPrefixHandlers.push({ prefix, handler });
+}
+
+function registerPreMessage(handler) {
+  preMessageHandlers.push(handler);
+}
+
+function registerPostVerifyHook(handler) {
+  postVerifyHooks.push(handler);
+}
+
+async function runPreMessageHandlers(sock, jid, user, msg) {
+  for (const h of preMessageHandlers) {
+    try {
+      const handled = await h(sock, jid, user, msg);
+      if (handled) return true;
+    } catch (err) {
+      console.error('[router] preMessage handler error:', err.message);
+    }
+  }
+  return false;
+}
+
+async function runPostVerifyHooks(sock, jid, user) {
+  for (const h of postVerifyHooks) {
+    try {
+      await h(sock, jid, user);
+    } catch (err) {
+      console.error('[router] postVerify hook error:', err.message);
+    }
+  }
 }
 
 async function routeMessage(sock, jid, user, msg) {
@@ -53,4 +85,14 @@ async function routeButton(sock, jid, user, buttonId) {
   return false;
 }
 
-module.exports = { registerMessage, registerButton, registerButtonPrefix, routeMessage, routeButton };
+module.exports = {
+  registerMessage,
+  registerButton,
+  registerButtonPrefix,
+  registerPreMessage,
+  registerPostVerifyHook,
+  routeMessage,
+  routeButton,
+  runPreMessageHandlers,
+  runPostVerifyHooks
+};
