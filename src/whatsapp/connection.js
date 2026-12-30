@@ -5,7 +5,10 @@ const {
   DisconnectReason,
   fetchLatestBaileysVersion,
   makeCacheableSignalKeyStore,
-  Browsers
+  Browsers,
+  isJidBroadcast,
+  isJidGroup,
+  isJidNewsletter
 } = require('@whiskeysockets/baileys');
 const pino = require('pino');
 const QRCode = require('qrcode');
@@ -79,6 +82,21 @@ function cleanupSocket() {
   try { sock.end?.(new Error('cleanup')); } catch {}
   try { sock.ws?.close?.(); } catch {}
   sock = null;
+}
+
+function getMessageText(msg) {
+  const m = msg.message || {};
+  return (
+    m.conversation ||
+    m.extendedTextMessage?.text ||
+    m.imageMessage?.caption ||
+    m.videoMessage?.caption ||
+    m.buttonsResponseMessage?.selectedButtonId ||
+    m.listResponseMessage?.singleSelectReply?.selectedRowId ||
+    m.templateButtonReplyMessage?.selectedId ||
+    m.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson ||
+    ''
+  );
 }
 
 async function start(options = {}) {
@@ -223,6 +241,16 @@ async function start(options = {}) {
       for (const msg of m.messages) {
         if (!msg.message) continue;
         if (msg.key.fromMe) continue;
+
+        const jid = msg.key.remoteJid;
+        if (!jid) continue;
+        if (isJidBroadcast(jid)) continue;
+        if (isJidGroup(jid)) continue;
+        if (isJidNewsletter(jid)) continue;
+
+        const preview = getMessageText(msg);
+        console.log(`[wa] message from=${jid} text=${JSON.stringify(preview.slice(0, 80))}`);
+
         if (messageHandler) {
           try {
             await messageHandler(sock, msg);
