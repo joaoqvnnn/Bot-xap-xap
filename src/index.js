@@ -1,5 +1,6 @@
 // src/index.js
 const fs = require('fs');
+const http = require('http');
 const db = require('./database');
 const config = require('./config/env');
 const whatsapp = require('./whatsapp/connection');
@@ -12,6 +13,32 @@ const module5 = require('./modules/module5');
 const module6 = require('./modules/module6');
 const module7 = require('./modules/module7');
 const module8 = require('./modules/module8');
+
+function startHttpServer() {
+  const PORT = process.env.PORT || 10000;
+
+  const server = http.createServer((req, res) => {
+    if (req.url === '/health' || req.url === '/') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        status: 'ok',
+        whatsapp: whatsapp.getStatus(),
+        uptime: process.uptime(),
+        timestamp: new Date().toISOString()
+      }));
+      return;
+    }
+
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'not_found' }));
+  });
+
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`[http] servidor escutando na porta ${PORT}`);
+  });
+
+  return server;
+}
 
 async function main() {
   console.log('[boot] iniciando...');
@@ -33,6 +60,8 @@ async function main() {
     await module1.handleMessage(sock, msg);
   });
 
+  startHttpServer();
+
   if (fs.existsSync(config.waSessionDir) && fs.readdirSync(config.waSessionDir).length > 0) {
     console.log('[boot] sessão existente encontrada, conectando...');
     await whatsapp.start();
@@ -42,6 +71,14 @@ async function main() {
 
   console.log('[boot] pronto');
 }
+
+process.on('uncaughtException', (err) => {
+  console.error('[fatal] uncaughtException:', err);
+});
+
+process.on('unhandledRejection', (err) => {
+  console.error('[fatal] unhandledRejection:', err);
+});
 
 main().catch((err) => {
   console.error('[boot] fatal:', err);
