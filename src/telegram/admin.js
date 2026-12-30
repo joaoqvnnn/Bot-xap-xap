@@ -378,12 +378,6 @@ function init(whatsappModule) {
             `⏳ Você tem <b>5 minutos</b> para concluir a conexão.`,
           { parse_mode: 'HTML' }
         );
-      } else if (event === 'retry') {
-        await bot.sendMessage(
-          adminId,
-          `⏳ <b>Aguardando limite do WhatsApp...</b>\n<code>${escapeHtml(errorMsg || '')}</code>\n\nNova tentativa automática em 60 segundos.`,
-          { parse_mode: 'HTML' }
-        );
       } else if (event === 'timeout') {
         await bot.sendMessage(
           adminId,
