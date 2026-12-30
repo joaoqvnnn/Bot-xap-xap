@@ -12,7 +12,7 @@ const emailCodesService = require('../services/emailCodes');
 const emailService = require('../services/email');
 const recovery = require('../services/productRecovery');
 
-const PAGE_SIZE = 8;
+const PAGE_SIZE = 3;
 const purchaseCompleteHooks = [];
 
 function addPurchaseCompleteHook(fn) {
@@ -138,43 +138,30 @@ async function showPremiumIntro(sock, jid, user) {
   await usersService.updateUserState(jid, 'main_menu');
 }
 
-function buildServicesSections(products, page) {
+function buildServicesPage(products, page) {
   const totalPages = Math.max(1, Math.ceil(products.length / PAGE_SIZE));
   const p = Math.max(1, Math.min(page, totalPages));
   const start = (p - 1) * PAGE_SIZE;
   const slice = products.slice(start, start + PAGE_SIZE);
 
-  const rows = slice.map((prod) => {
+  const productLines = slice.map((prod) => {
     const available = Number(prod.stock) - Number(prod.stock_reserved);
-    return {
-      header: '',
-      title: `${prod.emoji || ''} ${prod.name}`.trim(),
-      description: `💰 R$ ${formatBRL(prod.price)} | 📦 Estoque: ${available}`,
-      id: `view_service_${prod.id}`
-    };
-  });
+    return `· ${prod.emoji || ''} ${prod.name}\n  💰 R$ ${formatBRL(prod.price)} | 📦 Estoque: ${available}`;
+  }).join('\n\n');
 
-  const navRows = [];
-  if (p < totalPages) {
-    navRows.push({
-      header: '',
-      title: '➡️ Próxima Página',
-      description: 'Ver mais serviços',
-      id: `services_page_${p + 1}`
-    });
-  }
-  navRows.push({
-    header: '',
-    title: '🏠 Menu Principal',
-    description: 'Voltar ao início',
-    id: 'main_menu'
-  });
+  const navLines = [];
+  if (p < totalPages) navLines.push('· ➡️ Próxima Página — Ver mais serviços');
+  navLines.push('· 🏠 Menu Principal — Voltar ao início');
 
-  const sections = [
-    { title: '📁 Assinaturas Premium', rows }
-  ];
-  sections.push({ title: '🧭 Navegação', rows: navRows });
-  return { sections, page: p, totalPages };
+  const text =
+    `📁 Ver Serviços\n\n` +
+    `📁 Assinaturas Premium\n\n` +
+    `${productLines}\n\n` +
+    `🧭 Navegação\n\n` +
+    `${navLines.join('\n')}\n\n` +
+    `Toque para selecionar um item.`;
+
+  return { slice, page: p, totalPages, text };
 }
 
 async function showServicesList(sock, jid, user, page = 1) {
@@ -184,27 +171,39 @@ async function showServicesList(sock, jid, user, page = 1) {
     return;
   }
 
-  const { sections, page: currentPage, totalPages } = buildServicesSections(products, page);
-  const listMsg = await messagesService.getMessage('module3_services_list');
-  const baseText = await variablesService.replaceVariables(
-    listMsg?.text || '📁 Ver Serviços\n\n📁 Assinaturas Premium',
-    buildContext(user)
-  );
+  const { slice, page: currentPage, totalPages, text } = buildServicesPage(products, page);
 
-  const buttons = [
-    {
-      label: '📁 Assinaturas Premium',
-      type: 'list',
-      action_data: {
-        title: '📁 Assinaturas Premium',
-        sections
-      },
-      order_index: 0
-    }
-  ];
+  const productButtons = slice.map((prod, idx) => {
+    const available = Number(prod.stock) - Number(prod.stock_reserved);
+    const emoji = prod.emoji || '📦';
+    return {
+      label: `${emoji} ${prod.name}`.slice(0, 40),
+      type: 'reply',
+      action_data: { callback: `view_service_${prod.id}` },
+      order_index: idx
+    };
+  });
 
-  const textWithHint = `${baseText}\n\n📄 Página ${currentPage}/${totalPages}\n\nToque para selecionar um item.`;
-  await sender.sendMessageWithButtons(sock, jid, textWithHint, buttons);
+  await sender.sendMessageWithButtons(sock, jid, text, productButtons);
+
+  const navButtons = [];
+  let navIdx = 0;
+  if (currentPage < totalPages) {
+    navButtons.push({
+      label: '➡️ Próxima Página',
+      type: 'reply',
+      action_data: { callback: `services_page_${currentPage + 1}` },
+      order_index: navIdx++
+    });
+  }
+  navButtons.push({
+    label: '🏠 Menu Principal',
+    type: 'reply',
+    action_data: { callback: 'main_menu' },
+    order_index: navIdx++
+  });
+
+  await sender.sendMessageWithButtons(sock, jid, `🧭 Navegação\n\n📄 Página ${currentPage}/${totalPages}`, navButtons);
 }
 
 async function showServiceDetails(sock, jid, user, productId) {
