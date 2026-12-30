@@ -9,6 +9,7 @@ const module2 = require('./modules/module2');
 const module3 = require('./modules/module3');
 const module4 = require('./modules/module4');
 const module5 = require('./modules/module5');
+const module6 = require('./modules/module6');
 
 async function main() {
   console.log('[boot] iniciando...');
@@ -20,6 +21,7 @@ async function main() {
   await module3.init();
   await module4.init();
   await module5.init();
+  await module6.init();
 
   telegram.init(whatsapp);
 
