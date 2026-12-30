@@ -43,6 +43,15 @@ function startHttpServer() {
 async function main() {
   console.log('[boot] iniciando...');
 
+  // IMPORTANTE: registrar o handler de mensagens ANTES de qualquer start()
+  whatsapp.setMessageHandler(async (sock, msg) => {
+    try {
+      await module1.handleMessage(sock, msg);
+    } catch (err) {
+      console.error('[boot] module1.handleMessage error:', err);
+    }
+  });
+
   await db.init();
   console.log('[boot] banco pronto');
 
@@ -55,10 +64,6 @@ async function main() {
   await module8.init();
 
   telegram.init(whatsapp);
-
-  whatsapp.setMessageHandler(async (sock, msg) => {
-    await module1.handleMessage(sock, msg);
-  });
 
   startHttpServer();
 
