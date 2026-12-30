@@ -5,12 +5,15 @@ const config = require('./config/env');
 const whatsapp = require('./whatsapp/connection');
 const telegram = require('./telegram/admin');
 const module1 = require('./modules/module1');
+const module2 = require('./modules/module2');
 
 async function main() {
   console.log('[boot] iniciando...');
 
   await db.init();
   console.log('[boot] banco pronto');
+
+  await module2.init();
 
   telegram.init(whatsapp);
 
