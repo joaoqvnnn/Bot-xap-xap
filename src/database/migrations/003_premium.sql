@@ -9,7 +9,9 @@ ALTER TABLE users
   ADD COLUMN IF NOT EXISTS last_viewed_product_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS recovery_sent BOOLEAN NOT NULL DEFAULT FALSE,
   ADD COLUMN IF NOT EXISTS purchase_confirm_product_id INTEGER,
-  ADD COLUMN IF NOT EXISTS pending_credential_password VARCHAR(255);
+  ADD COLUMN IF NOT EXISTS pending_credential_password VARCHAR(255),
+  ADD COLUMN IF NOT EXISTS pending_credential_email VARCHAR(255),
+  ADD COLUMN IF NOT EXISTS pending_credential_password_repeat VARCHAR(255);
 
 CREATE TABLE IF NOT EXISTS products (
   id SERIAL PRIMARY KEY,
