@@ -218,6 +218,7 @@ async function start(options = {}) {
     sock.ev.on('creds.update', saveCreds);
 
     sock.ev.on('messages.upsert', async (m) => {
+      console.log(`[wa] messages.upsert type=${m.type} count=${m.messages?.length || 0}`);
       if (m.type !== 'notify') return;
       for (const msg of m.messages) {
         if (!msg.message) continue;
@@ -228,6 +229,8 @@ async function start(options = {}) {
           } catch (err) {
             console.error('[wa] message handler error:', err.message);
           }
+        } else {
+          console.warn('[wa] messageHandler not set yet — message dropped');
         }
       }
     });
