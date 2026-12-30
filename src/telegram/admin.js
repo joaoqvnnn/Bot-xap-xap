@@ -158,17 +158,24 @@ function init(whatsappModule) {
     }
     try {
       let jid = arg;
-      const linkMatch = arg.match(/chat\.whatsapp\.com\/([A-Za-z0-9]+)/);
+      let savedUrl = null;
+      const linkMatch = arg.match(/(https?:\/\/)?chat\.whatsapp\.com\/([A-Za-z0-9]+)/);
       if (linkMatch) {
-        const info = await sock.groupGetInviteInfo(linkMatch[1]);
+        const code = linkMatch[2];
+        const info = await sock.groupGetInviteInfo(code);
         if (!info || !info.id) throw new Error('Não foi possível resolver o link do grupo.');
         jid = info.id;
+        savedUrl = arg.startsWith('http') ? arg : `https://chat.whatsapp.com/${code}`;
       }
       if (!jid.endsWith('@g.us')) throw new Error('JID inválido. Precisa terminar com @g.us');
       await messagesService.setSetting('group_jid', jid);
+      if (savedUrl) {
+        await messagesService.setSetting('group_url', savedUrl);
+      }
       await bot.sendMessage(
         adminId,
-        `✅ Grupo configurado!\n<code>${escapeHtml(jid)}</code>`,
+        `✅ Grupo configurado!\n<code>${escapeHtml(jid)}</code>` +
+          (savedUrl ? `\n🔗 <code>${escapeHtml(savedUrl)}</code>` : ''),
         { parse_mode: 'HTML' }
       );
     } catch (err) {
@@ -194,17 +201,24 @@ function init(whatsappModule) {
     }
     try {
       let jid = arg;
-      const linkMatch = arg.match(/whatsapp\.com\/channel\/([A-Za-z0-9]+)/);
+      let savedUrl = null;
+      const linkMatch = arg.match(/(https?:\/\/)?(?:www\.)?whatsapp\.com\/channel\/([A-Za-z0-9]+)/);
       if (linkMatch) {
-        const meta = await sock.newsletterMetadata('invite', linkMatch[1]);
+        const code = linkMatch[2];
+        const meta = await sock.newsletterMetadata('invite', code);
         if (!meta || !meta.id) throw new Error('Não foi possível resolver o link do canal.');
         jid = meta.id;
+        savedUrl = arg.startsWith('http') ? arg : `https://whatsapp.com/channel/${code}`;
       }
       if (!jid.endsWith('@newsletter')) throw new Error('JID inválido. Precisa terminar com @newsletter');
       await messagesService.setSetting('channel_jid', jid);
+      if (savedUrl) {
+        await messagesService.setSetting('channel_url', savedUrl);
+      }
       await bot.sendMessage(
         adminId,
-        `✅ Canal configurado!\n<code>${escapeHtml(jid)}</code>`,
+        `✅ Canal configurado!\n<code>${escapeHtml(jid)}</code>` +
+          (savedUrl ? `\n🔗 <code>${escapeHtml(savedUrl)}</code>` : ''),
         { parse_mode: 'HTML' }
       );
     } catch (err) {
