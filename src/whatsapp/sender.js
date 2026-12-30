@@ -35,6 +35,39 @@ function getSelectedButtonId(msg) {
   return null;
 }
 
+function buildNativeButtons(buttons) {
+  const list = [];
+  for (const btn of buttons) {
+    const a = btn.action_data || {};
+    if (btn.type === 'reply') {
+      list.push({
+        buttonId: a.callback || btn.label,
+        buttonText: { displayText: btn.label },
+        type: 1
+      });
+    } else if (btn.type === 'link' && a.url) {
+      list.push({
+        buttonId: `url_${a.url}`,
+        buttonText: { displayText: btn.label },
+        type: 1
+      });
+    } else if (btn.type === 'copy') {
+      list.push({
+        buttonId: `copy_${a.copy || ''}`,
+        buttonText: { displayText: btn.label },
+        type: 1
+      });
+    } else if (btn.type === 'flow' || btn.type === 'list') {
+      list.push({
+        buttonId: a.callback || `action_${btn.order_index}`,
+        buttonText: { displayText: btn.label },
+        type: 1
+      });
+    }
+  }
+  return list;
+}
+
 function buildInteractiveButtons(buttons) {
   const list = [];
   for (const btn of buttons) {
@@ -109,40 +142,15 @@ function buildInteractiveButtons(buttons) {
   return list;
 }
 
-function buildTemplateButtons(buttons) {
-  const list = [];
-  for (const btn of buttons) {
-    const a = btn.action_data || {};
-    if (btn.type === 'reply') {
-      list.push({
-        index: list.length + 1,
-        quickReplyButton: {
-          displayText: btn.label,
-          id: a.callback || btn.label
-        }
-      });
-    } else if (btn.type === 'link' && a.url) {
-      list.push({
-        index: list.length + 1,
-        urlButton: {
-          displayText: btn.label,
-          url: a.url
-        }
-      });
-    }
-  }
-  return list;
-}
-
 async function sendMessageWithButtons(sock, jid, text, buttons) {
-  const interactive = buildInteractiveButtons(buttons || []);
+  const list = buttons || [];
+  const interactive = buildInteractiveButtons(list);
 
   if (interactive.length > 0) {
     try {
       return await sock.sendMessage(jid, {
         text,
-        footer: 'Toque em um botão abaixo',
-        viewOnce: true,
+        footer: 'Selecione uma opção',
         interactiveButtons: interactive
       });
     } catch (err) {
@@ -150,17 +158,18 @@ async function sendMessageWithButtons(sock, jid, text, buttons) {
     }
   }
 
-  const template = buildTemplateButtons(buttons || []);
-  if (template.length > 0) {
+  const native = buildNativeButtons(list);
+  if (native.length > 0) {
     try {
       return await sock.sendMessage(jid, {
         text,
-        footer: 'Toque em um botão abaixo',
-        templateButtons: template,
+        footer: 'Selecione uma opção',
+        buttons: native,
+        headerType: 1,
         viewOnce: true
       });
     } catch (err) {
-      console.error('[sender] template error:', err.message);
+      console.error('[sender] native buttons error:', err.message);
     }
   }
 
