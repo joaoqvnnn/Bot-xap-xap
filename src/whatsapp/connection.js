@@ -27,9 +27,12 @@ let pairingMode = false;
 let pairingPhone = null;
 let pairingCodeRequested = false;
 let pairingTimeoutHandle = null;
-let suppressReconnect = false;
+let reconnectAttempts = 0;
+let reconnectTimer = null;
 
 const PAIRING_WINDOW_MS = 5 * 60 * 1000;
+const MAX_RECONNECT_ATTEMPTS = 10;
+const BASE_RECONNECT_DELAY_MS = 5000;
 
 function setQRCallback(cb) { qrCallback = cb; }
 function setPairingCallback(cb) { pairingCallback = cb; }
@@ -49,16 +52,21 @@ function clearPairingTimer() {
   }
 }
 
+function clearReconnectTimer() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+}
+
 function schedulePairingTimeout() {
   clearPairingTimer();
   pairingTimeoutHandle = setTimeout(async () => {
     if (status === 'connected') return;
     const phone = pairingPhone;
     suppressReconnect = true;
-    try { sock?.ev?.removeAllListeners?.(); } catch {}
-    try { sock?.end?.(new Error('pairing timeout')); } catch {}
-    try { sock?.ws?.close?.(); } catch {}
-    sock = null;
+    clearReconnectTimer();
+    cleanupSocket();
     pairingMode = false;
     pairingPhone = null;
     pairingCodeRequested = false;
@@ -68,6 +76,8 @@ function schedulePairingTimeout() {
     }
   }, PAIRING_WINDOW_MS);
 }
+
+let suppressReconnect = false;
 
 function safeRemoveSession() {
   try {
@@ -112,41 +122,45 @@ async function sendQRToTelegram(qr) {
   }
 }
 
-async function requestPairingCodeWithRetry(targetSock, phone) {
+async function requestPairingCodeOnce(targetSock, phone) {
   pairingCodeRequested = true;
+  await sleep(2000);
 
-  for (let attempt = 1; attempt <= 5; attempt++) {
+  try {
+    const code = await targetSock.requestPairingCode(phone);
     if (!pairingMode) return;
-    try {
-      const code = await targetSock.requestPairingCode(phone);
-      if (!pairingMode) return;
-      schedulePairingTimeout();
-      if (pairingCallback) {
-        try { await pairingCallback(code, phone, 'code'); } catch {}
-      }
-      return;
-    } catch (err) {
-      const message = err?.message || String(err);
-      console.error(`[wa] requestPairingCode attempt ${attempt} error:`, message);
-
-      if (message.includes('rate-overlimit') && attempt < 5 && pairingMode) {
-        if (pairingCallback) {
-          try { await pairingCallback(null, phone, 'retry', `rate-overlimit (${attempt}/5)`); } catch {}
-        }
-        await sleep(60000);
-        continue;
-      }
-
-      pairingCodeRequested = false;
-      pairingMode = false;
-      pairingPhone = null;
-      clearPairingTimer();
-      if (pairingCallback) {
-        try { await pairingCallback(null, phone, 'error', message); } catch {}
-      }
-      return;
+    schedulePairingTimeout();
+    if (pairingCallback) {
+      try { await pairingCallback(code, phone, 'code'); } catch {}
+    }
+  } catch (err) {
+    const message = err?.message || String(err);
+    console.error('[wa] requestPairingCode error:', message);
+    pairingCodeRequested = false;
+    pairingMode = false;
+    pairingPhone = null;
+    clearPairingTimer();
+    if (pairingCallback) {
+      try { await pairingCallback(null, phone, 'error', message); } catch {}
     }
   }
+}
+
+function scheduleReconnect(delayMs) {
+  clearReconnectTimer();
+  if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+    console.error('[wa] max reconnect attempts reached, stopping');
+    return;
+  }
+  reconnectAttempts++;
+  const delay = delayMs || Math.min(BASE_RECONNECT_DELAY_MS * reconnectAttempts, 60000);
+  console.log(`[wa] scheduling reconnect in ${delay}ms (attempt ${reconnectAttempts})`);
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    if (status !== 'connected' && !pairingMode) {
+      start().catch((err) => console.error('[wa] reconnect error:', err.message));
+    }
+  }, delay);
 }
 
 async function start(options = {}) {
@@ -157,6 +171,7 @@ async function start(options = {}) {
     pairingMode = true;
     pairingPhone = String(options.phoneNumber).replace(/[^\d]/g, '');
     pairingCodeRequested = false;
+    reconnectAttempts = 0;
   } else if (options && options.resetPairing) {
     pairingMode = false;
     pairingPhone = null;
@@ -179,6 +194,7 @@ async function start(options = {}) {
       version,
       logger,
       printQRInTerminal: false,
+      autoConnect: true,
       auth: {
         creds: state.creds,
         keys: makeCacheableSignalKeyStore(state.keys, logger)
@@ -193,8 +209,14 @@ async function start(options = {}) {
 
       if (qr) {
         if (pairingMode && pairingPhone) {
+          if (!pairingCodeRequested) {
+            requestPairingCodeOnce(sock, pairingPhone).catch((err) => {
+              console.error('[wa] requestPairingCodeOnce fatal:', err.message);
+            });
+          }
           return;
         }
+
         status = 'awaiting_qr';
         await sendQRToTelegram(qr);
       }
@@ -213,9 +235,8 @@ async function start(options = {}) {
           pairingMode = false;
           pairingPhone = null;
           pairingCodeRequested = false;
-          suppressReconnect = false;
           cleanupSocket();
-          if (pairingCallback && code !== DisconnectReason.loggedOut) {
+          if (pairingCallback) {
             try {
               await pairingCallback(null, phone, 'error', `Conexão encerrada (${code || 'sem código'} ${reason}).`);
             } catch {}
@@ -223,21 +244,38 @@ async function start(options = {}) {
           return;
         }
 
-        const shouldReconnect = code !== DisconnectReason.loggedOut && !suppressReconnect;
-
-        if (shouldReconnect) {
+        const isNormalPairingRestart = code === 515;
+        if (isNormalPairingRestart) {
           cleanupSocket();
-          setTimeout(() => start().catch((err) => console.error('[wa] reconnect error:', err.message)), 3000);
-        } else if (code === DisconnectReason.loggedOut) {
+          scheduleReconnect(2000);
+          return;
+        }
+
+        const isLoggedOut = code === DisconnectReason.loggedOut;
+        if (isLoggedOut) {
           cleanupSocket();
           safeRemoveSession();
           suppressReconnect = false;
-          setTimeout(() => start().catch((err) => console.error('[wa] restart error:', err.message)), 3000);
-        } else {
+          reconnectAttempts = 0;
+          scheduleReconnect(3000);
+          return;
+        }
+
+        const isTransient = code === 408 || code === 428 || code === 500 || code === 503 || code === 1006;
+        if (isTransient) {
           cleanupSocket();
+          scheduleReconnect();
+          return;
+        }
+
+        cleanupSocket();
+        if (!suppressReconnect) {
+          scheduleReconnect(10000);
         }
       } else if (connection === 'open') {
         status = 'connected';
+        reconnectAttempts = 0;
+        clearReconnectTimer();
         clearPairingTimer();
         pairingMode = false;
         pairingPhone = null;
@@ -275,12 +313,6 @@ async function start(options = {}) {
       }
     });
 
-    if (pairingMode && pairingPhone && !registered) {
-      requestPairingCodeWithRetry(sock, pairingPhone).catch((err) => {
-        console.error('[wa] requestPairingCodeWithRetry fatal:', err.message);
-      });
-    }
-
     return sock;
   } finally {
     starting = false;
@@ -294,6 +326,7 @@ async function requestPairing(phoneNumber) {
   }
 
   suppressReconnect = true;
+  clearReconnectTimer();
   clearPairingTimer();
   cleanupSocket();
   safeRemoveSession();
@@ -301,6 +334,7 @@ async function requestPairing(phoneNumber) {
   pairingMode = true;
   pairingPhone = digits;
   pairingCodeRequested = false;
+  reconnectAttempts = 0;
   status = 'disconnected';
   suppressReconnect = false;
 
