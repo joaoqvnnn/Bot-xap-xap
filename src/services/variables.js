@@ -1,0 +1,38 @@
+// src/services/variables.js
+const messagesService = require('./messages');
+
+async function replaceVariables(text, context) {
+  if (!text) return text;
+
+  const storeName = context.storeName || (await messagesService.getSetting('store_name')) || '';
+
+  const replacements = {
+    '{NOME_DA_LOJA}': storeName,
+    '{nome_do_zap}': context.userName || '',
+    '{numero_do_usuario}': context.phoneNumber || '',
+    '{SALDO_ATUAL}': context.balance || '0,00',
+    '{SALDO_BONUS}': context.bonusBalance || '0,00',
+    '{NOVO_SALDO}': context.newBalance || '0,00',
+    '{NOVO_BONUS}': context.newBonus || '0,00',
+    '{SALDO_COMISSAO}': context.commissionBalance || '0,00',
+    '{ID_DA_COMPRA}': context.purchaseId || '',
+    '{ID_DO_PAGAMENTO}': context.paymentId || '',
+    '{CODIGO_PIX}': context.pixCode || '',
+    '{EMAIL_DO_USUARIO}': context.maskedEmail || '',
+    '{NOME_SERVIÇO}': context.serviceName || '',
+    '{VALOR}': context.value || '0,00',
+    '{ESTOQUE}': context.stock || '0',
+    '{EMOJI_PRODUTO}': context.productEmoji || '',
+    '{DATA_ABASTECIMENTO}': context.restockDate || '',
+    '{DATA_VALIDADE}': context.validityDate || '',
+    '{DATA_COMPRA}': context.purchaseDate || ''
+  };
+
+  let result = text;
+  for (const [key, value] of Object.entries(replacements)) {
+    result = result.split(key).join(value);
+  }
+  return result;
+}
+
+module.exports = { replaceVariables };
