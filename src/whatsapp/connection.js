@@ -50,7 +50,6 @@ function schedulePairingTimeout() {
   pairingTimeoutHandle = setTimeout(async () => {
     if (status === 'connected') return;
     const phone = pairingPhone;
-    console.log('[wa] pairing timeout (5 min)');
     suppressReconnect = true;
     try { sock?.ev?.removeAllListeners?.(); } catch {}
     try { sock?.end?.(new Error('pairing timeout')); } catch {}
@@ -99,6 +98,16 @@ function getMessageText(msg) {
   );
 }
 
+async function sendQRToTelegram(qr) {
+  if (!qrCallback || !qr) return;
+  try {
+    const dataUrl = await QRCode.toDataURL(qr, { width: 400 });
+    await qrCallback(qr, dataUrl);
+  } catch (err) {
+    console.error('[wa] QR generation error:', err.message);
+  }
+}
+
 async function start(options = {}) {
   if (starting) return sock;
   if (sock && sock.user) return sock;
@@ -106,6 +115,7 @@ async function start(options = {}) {
   if (options && options.phoneNumber) {
     pairingMode = true;
     pairingPhone = String(options.phoneNumber).replace(/[^\d]/g, '');
+    pairingCodeRequested = false;
   } else if (options && options.resetPairing) {
     pairingMode = false;
     pairingPhone = null;
@@ -156,25 +166,22 @@ async function start(options = {}) {
                 try { await pairingCallback(code, pairingPhone, 'code'); } catch {}
               }
             } catch (err) {
+              const message = err?.message || String(err);
+              console.error('[wa] requestPairingCode error:', message);
+              pairingMode = false;
               pairingCodeRequested = false;
-              console.error('[wa] requestPairingCode error:', err.message);
+              clearPairingTimer();
               if (pairingCallback) {
-                try { await pairingCallback(null, pairingPhone, 'error', err.message); } catch {}
+                try { await pairingCallback(null, pairingPhone, 'fallback_qr', message); } catch {}
               }
+              await sendQRToTelegram(qr);
             }
           }
           return;
         }
 
         status = 'awaiting_qr';
-        if (qrCallback) {
-          try {
-            const dataUrl = await QRCode.toDataURL(qr, { width: 400 });
-            await qrCallback(qr, dataUrl);
-          } catch (err) {
-            console.error('[wa] QR generation error:', err.message);
-          }
-        }
+        await sendQRToTelegram(qr);
       }
 
       if (connection === 'close') {
@@ -187,17 +194,19 @@ async function start(options = {}) {
 
         if (connectionCallback) connectionCallback({ status, code });
 
-        if (wasPairing && !pairingCodeRequested) {
+        if (wasPairing) {
           const phone = pairingPhone;
           pairingMode = false;
           pairingPhone = null;
           pairingCodeRequested = false;
-          suppressReconnect = false;
           cleanupSocket();
-          if (pairingCallback) {
+          if (pairingCallback && !suppressReconnect) {
             try {
-              await pairingCallback(null, phone, 'error', `Conexão fechada antes de gerar o código (${code || 'sem código'} ${reason}).`);
+              await pairingCallback(null, phone, 'error', `Conexão fechada durante pareamento (${code || 'sem código'} ${reason}).`);
             } catch {}
+          }
+          if (!suppressReconnect) {
+            setTimeout(() => start({ resetPairing: true }).catch(() => {}), 3000);
           }
           return;
         }
@@ -215,7 +224,7 @@ async function start(options = {}) {
           pairingCodeRequested = false;
           suppressReconnect = false;
           setTimeout(() => start().catch((err) => console.error('[wa] restart error:', err.message)), 3000);
-        } else if (!wasPairing) {
+        } else {
           cleanupSocket();
           if (!suppressReconnect) {
             setTimeout(() => start().catch((err) => console.error('[wa] reconnect error:', err.message)), 3000);
@@ -236,7 +245,6 @@ async function start(options = {}) {
     sock.ev.on('creds.update', saveCreds);
 
     sock.ev.on('messages.upsert', async (m) => {
-      console.log(`[wa] messages.upsert type=${m.type} count=${m.messages?.length || 0}`);
       if (m.type !== 'notify') return;
       for (const msg of m.messages) {
         if (!msg.message) continue;
@@ -257,8 +265,6 @@ async function start(options = {}) {
           } catch (err) {
             console.error('[wa] message handler error:', err.message);
           }
-        } else {
-          console.warn('[wa] messageHandler not set yet — message dropped');
         }
       }
     });
@@ -292,7 +298,7 @@ async function requestPairing(phoneNumber) {
   status = 'disconnected';
   suppressReconnect = false;
 
-  await new Promise((resolve) => setTimeout(resolve, 1000));
+  await new Promise((resolve) => setTimeout(resolve, 1500));
   return start({ phoneNumber: digits });
 }
 
