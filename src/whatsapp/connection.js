@@ -229,9 +229,11 @@ async function start(options = {}) {
 
         if (connectionCallback) connectionCallback({ status, code });
 
-        // 515 = restartRequired: normal após pareamento. Reconecta imediatamente mantendo credenciais.
-        if (code === 515) {
-          console.log('[wa] 515 restartRequired -> reconnecting immediately with saved creds');
+        // 515 = restartRequired: normal após pareamento bem-sucedido.
+        // Garante que as credenciais sejam persistidas e reconecta imediatamente.
+        if (code === 515 || code === DisconnectReason.restartRequired) {
+          console.log('[wa] 515 restartRequired -> flushing creds and reconnecting immediately');
+          try { await saveCreds(); } catch (e) { console.error('[wa] saveCreds error:', e.message); }
           cleanupSocket();
           pairingMode = false;
           pairingPhone = null;
