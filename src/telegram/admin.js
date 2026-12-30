@@ -15,6 +15,12 @@ function escapeHtml(value) {
     .replace(/>/g, '&gt;');
 }
 
+function formatPairingCode(code) {
+  const raw = String(code || '').replace(/[^A-Za-z0-9]/g, '');
+  if (raw.length === 8) return `${raw.slice(0, 4)}-${raw.slice(4)}`;
+  return raw;
+}
+
 function init(whatsappModule) {
   whatsapp = whatsappModule;
 
@@ -50,9 +56,13 @@ function init(whatsappModule) {
     await bot.sendMessage(
       adminId,
       `🤖 <b>Bot Admin</b>\n\nStatus WhatsApp: <b>${status}</b>\n\nComandos:\n` +
-        `<code>/connect</code> - Conectar WhatsApp\n` +
+        `<code>/connect</code> - Conectar WhatsApp (usa PAIR_PHONE)\n` +
+        `<code>/connect &lt;numero&gt;</code> - Parear com número específico\n` +
+        `<code>/pair &lt;numero&gt;</code> - Gerar código de pareamento\n` +
         `<code>/status</code> - Ver status\n` +
         `<code>/logout</code> - Desconectar WhatsApp\n` +
+        `<code>/setgrupo &lt;link ou JID&gt;</code> - Configurar grupo\n` +
+        `<code>/setcanal &lt;link ou JID&gt;</code> - Configurar canal\n` +
         `<code>/settings</code> - Listar configurações\n` +
         `<code>/set_setting &lt;chave&gt; &lt;valor&gt;</code> - Atualizar configuração\n` +
         `<code>/messages</code> - Listar mensagens cadastradas\n` +
@@ -74,14 +84,51 @@ function init(whatsappModule) {
     );
   });
 
-  bot.onText(/\/connect/, async (msg) => {
-    if (!isAdmin(msg)) return;
-    await bot.sendMessage(adminId, '🔄 Iniciando conexão WhatsApp...');
-    try {
-      await whatsapp.start();
-    } catch (err) {
-      await bot.sendMessage(adminId, `❌ Erro: ${escapeHtml(err.message)}`, { parse_mode: 'HTML' });
+  async function startPairing(numberArg) {
+    const digits = String(numberArg || config.pairPhone || '').replace(/[^\d]/g, '');
+    if (!digits) {
+      await bot.sendMessage(
+        adminId,
+        '❌ Informe o número. Exemplo:\n<code>/connect 573180771569</code>\n\nOu defina <code>PAIR_PHONE</code> no .env para usar /connect direto.',
+        { parse_mode: 'HTML' }
+      );
+      return;
     }
+
+    if (whatsapp.getStatus() === 'connected') {
+      await bot.sendMessage(
+        adminId,
+        '✅ WhatsApp já está conectado. Use <code>/logout</code> antes de parear novamente.',
+        { parse_mode: 'HTML' }
+      );
+      return;
+    }
+
+    await bot.sendMessage(
+      adminId,
+      `🔄 Iniciando pareamento para <b>${escapeHtml(digits)}</b>...\n⏳ Aguarde o código...`,
+      { parse_mode: 'HTML' }
+    );
+
+    try {
+      await whatsapp.requestPairing(digits);
+    } catch (err) {
+      await bot.sendMessage(
+        adminId,
+        `❌ Erro: <code>${escapeHtml(err.message)}</code>`,
+        { parse_mode: 'HTML' }
+      );
+    }
+  }
+
+  bot.onText(/^\/connect(?:\s+([\d+\s-]+))?$/, async (msg, match) => {
+    if (!isAdmin(msg)) return;
+    await startPairing(match && match[1]);
+  });
+
+  bot.onText(/^\/pair(?:\s+([\d+\s-]+))?$/, async (msg, match) => {
+    if (!isAdmin(msg)) return;
+    await startPairing(match && match[1]);
   });
 
   bot.onText(/\/logout/, async (msg) => {
@@ -90,12 +137,84 @@ function init(whatsappModule) {
     if (sock) {
       try {
         await sock.logout();
-        await bot.sendMessage(adminId, '✅ Desconectado.');
+        await bot.sendMessage(adminId, '✅ Desconectado. Use /connect para parear novamente.');
       } catch (err) {
         await bot.sendMessage(adminId, `❌ Erro: ${escapeHtml(err.message)}`, { parse_mode: 'HTML' });
       }
     } else {
       await bot.sendMessage(adminId, '⚠️ Não conectado.');
+    }
+  });
+
+  bot.onText(/^\/setgrupo(?:\s+(.+))?$/, async (msg, match) => {
+    if (!isAdmin(msg)) return;
+    const arg = (match && match[1] ? match[1] : '').trim();
+    if (!arg) {
+      await bot.sendMessage(adminId, 'Uso: <code>/setgrupo &lt;link do grupo ou JID&gt;</code>', { parse_mode: 'HTML' });
+      return;
+    }
+    const sock = whatsapp.getSocket();
+    if (!sock || whatsapp.getStatus() !== 'connected') {
+      await bot.sendMessage(adminId, '❌ WhatsApp não está conectado.');
+      return;
+    }
+    try {
+      let jid = arg;
+      const linkMatch = arg.match(/chat\.whatsapp\.com\/([A-Za-z0-9]+)/);
+      if (linkMatch) {
+        const info = await sock.groupGetInviteInfo(linkMatch[1]);
+        if (!info || !info.id) throw new Error('Não foi possível resolver o link do grupo.');
+        jid = info.id;
+      }
+      if (!jid.endsWith('@g.us')) throw new Error('JID inválido. Precisa terminar com @g.us');
+      await messagesService.setSetting('group_jid', jid);
+      await bot.sendMessage(
+        adminId,
+        `✅ Grupo configurado!\n<code>${escapeHtml(jid)}</code>`,
+        { parse_mode: 'HTML' }
+      );
+    } catch (err) {
+      await bot.sendMessage(
+        adminId,
+        `❌ Erro: <code>${escapeHtml(err.message)}</code>`,
+        { parse_mode: 'HTML' }
+      );
+    }
+  });
+
+  bot.onText(/^\/setcanal(?:\s+(.+))?$/, async (msg, match) => {
+    if (!isAdmin(msg)) return;
+    const arg = (match && match[1] ? match[1] : '').trim();
+    if (!arg) {
+      await bot.sendMessage(adminId, 'Uso: <code>/setcanal &lt;link do canal ou JID&gt;</code>', { parse_mode: 'HTML' });
+      return;
+    }
+    const sock = whatsapp.getSocket();
+    if (!sock || whatsapp.getStatus() !== 'connected') {
+      await bot.sendMessage(adminId, '❌ WhatsApp não está conectado.');
+      return;
+    }
+    try {
+      let jid = arg;
+      const linkMatch = arg.match(/whatsapp\.com\/channel\/([A-Za-z0-9]+)/);
+      if (linkMatch) {
+        const meta = await sock.newsletterMetadata('invite', linkMatch[1]);
+        if (!meta || !meta.id) throw new Error('Não foi possível resolver o link do canal.');
+        jid = meta.id;
+      }
+      if (!jid.endsWith('@newsletter')) throw new Error('JID inválido. Precisa terminar com @newsletter');
+      await messagesService.setSetting('channel_jid', jid);
+      await bot.sendMessage(
+        adminId,
+        `✅ Canal configurado!\n<code>${escapeHtml(jid)}</code>`,
+        { parse_mode: 'HTML' }
+      );
+    } catch (err) {
+      await bot.sendMessage(
+        adminId,
+        `❌ Erro: <code>${escapeHtml(err.message)}</code>`,
+        { parse_mode: 'HTML' }
+      );
     }
   });
 
@@ -138,13 +257,9 @@ function init(whatsappModule) {
       [text, key]
     );
     if (rowCount === 0) {
-      await bot.sendMessage(adminId, `⚠️ Mensagem '${escapeHtml(key)}' não encontrada.`, {
-        parse_mode: 'HTML'
-      });
+      await bot.sendMessage(adminId, `⚠️ Mensagem '${escapeHtml(key)}' não encontrada.`, { parse_mode: 'HTML' });
     } else {
-      await bot.sendMessage(adminId, `✅ Mensagem '${escapeHtml(key)}' atualizada.`, {
-        parse_mode: 'HTML'
-      });
+      await bot.sendMessage(adminId, `✅ Mensagem '${escapeHtml(key)}' atualizada.`, { parse_mode: 'HTML' });
     }
   });
 
@@ -164,19 +279,14 @@ function init(whatsappModule) {
         `  ${escapeHtml(p.activation_url || '-')}`
       );
     });
-    await bot.sendMessage(adminId, `📦 <b>Produtos</b>\n\n${lines.join('\n\n')}`, {
-      parse_mode: 'HTML'
-    });
+    await bot.sendMessage(adminId, `📦 <b>Produtos</b>\n\n${lines.join('\n\n')}`, { parse_mode: 'HTML' });
   });
 
   bot.onText(/\/add_product (.+)/, async (msg, match) => {
     if (!isAdmin(msg)) return;
     const parts = match[1].split('|').map((s) => s.trim());
     if (parts.length < 3) {
-      await bot.sendMessage(
-        adminId,
-        '❌ Formato: /add_product nome|preco|estoque|emoji|url|categoria'
-      );
+      await bot.sendMessage(adminId, '❌ Formato: /add_product nome|preco|estoque|emoji|url|categoria');
       return;
     }
     const [name, priceStr, stockStr, emoji, url, category] = parts;
@@ -225,9 +335,7 @@ function init(whatsappModule) {
       if (!prod) {
         await bot.sendMessage(adminId, `⚠️ Produto #${id} não encontrado.`);
       } else {
-        await bot.sendMessage(adminId, `✅ Produto #${id} atualizado (${escapeHtml(field)}).`, {
-          parse_mode: 'HTML'
-        });
+        await bot.sendMessage(adminId, `✅ Produto #${id} atualizado (${escapeHtml(field)}).`, { parse_mode: 'HTML' });
       }
     } catch (err) {
       await bot.sendMessage(adminId, `❌ Erro: ${escapeHtml(err.message)}`, { parse_mode: 'HTML' });
@@ -254,15 +362,44 @@ function init(whatsappModule) {
       });
     } catch (err) {
       console.error('[telegram] QR image error:', err.message);
-      try {
-        await bot.sendMessage(adminId, `📱 QR Code:\n\n${qrString}`);
-      } catch {}
+      try { await bot.sendMessage(adminId, `📱 QR Code:\n\n${qrString}`); } catch {}
+    }
+  });
+
+  whatsapp.setPairingCallback(async (code, phone, event, errorMsg) => {
+    try {
+      if (event === 'code' && code) {
+        const formatted = formatPairingCode(code);
+        await bot.sendMessage(
+          adminId,
+          `🔑 <b>Código de pareamento:</b> <code>${escapeHtml(formatted)}</code>\n\n` +
+            `📱 Abra o <b>WhatsApp</b> → <b>Dispositivos Conectados</b> → <b>Conectar com número de telefone</b>.\n` +
+            `Digite o código acima no seu celular.\n\n` +
+            `📞 Número: <b>${escapeHtml(phone)}</b>\n` +
+            `⏳ Você tem <b>5 minutos</b> para concluir a conexão.`,
+          { parse_mode: 'HTML' }
+        );
+      } else if (event === 'timeout') {
+        await bot.sendMessage(
+          adminId,
+          `⌛ <b>Tempo esgotado (5 min).</b>\n\nO pareamento foi encerrado.\nUse <code>/connect ${escapeHtml(phone || '<número>')}</code> para gerar um novo código.`,
+          { parse_mode: 'HTML' }
+        );
+      } else if (event === 'error') {
+        await bot.sendMessage(
+          adminId,
+          `❌ <b>Falha no pareamento:</b>\n<code>${escapeHtml(errorMsg || 'erro desconhecido')}</code>\n\nUse <code>/connect ${escapeHtml(phone || '<número>')}</code> para tentar novamente.`,
+          { parse_mode: 'HTML' }
+        );
+      }
+    } catch (err) {
+      console.error('[telegram] pairing callback error:', err.message);
     }
   });
 
   whatsapp.setConnectionCallback(async ({ status }) => {
     try {
-      if (status === 'connected') await bot.sendMessage(adminId, '✅ WhatsApp conectado.');
+      if (status === 'connected') await bot.sendMessage(adminId, '✅ WhatsApp conectado!');
       else if (status === 'disconnected') await bot.sendMessage(adminId, '⚠️ WhatsApp desconectado.');
     } catch {}
   });
