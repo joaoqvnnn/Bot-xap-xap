@@ -38,6 +38,10 @@ function setMessageHandler(handler) { messageHandler = handler; }
 function getStatus() { return status; }
 function getSocket() { return sock; }
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function clearPairingTimer() {
   if (pairingTimeoutHandle) {
     clearTimeout(pairingTimeoutHandle);
@@ -108,6 +112,43 @@ async function sendQRToTelegram(qr) {
   }
 }
 
+async function requestPairingCodeWithRetry(targetSock, phone) {
+  pairingCodeRequested = true;
+
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    if (!pairingMode) return;
+    try {
+      const code = await targetSock.requestPairingCode(phone);
+      if (!pairingMode) return;
+      schedulePairingTimeout();
+      if (pairingCallback) {
+        try { await pairingCallback(code, phone, 'code'); } catch {}
+      }
+      return;
+    } catch (err) {
+      const message = err?.message || String(err);
+      console.error(`[wa] requestPairingCode attempt ${attempt} error:`, message);
+
+      if (message.includes('rate-overlimit') && attempt < 5 && pairingMode) {
+        if (pairingCallback) {
+          try { await pairingCallback(null, phone, 'retry', `rate-overlimit (${attempt}/5)`); } catch {}
+        }
+        await sleep(60000);
+        continue;
+      }
+
+      pairingCodeRequested = false;
+      pairingMode = false;
+      pairingPhone = null;
+      clearPairingTimer();
+      if (pairingCallback) {
+        try { await pairingCallback(null, phone, 'error', message); } catch {}
+      }
+      return;
+    }
+  }
+}
+
 async function start(options = {}) {
   if (starting) return sock;
   if (sock && sock.user) return sock;
@@ -131,11 +172,6 @@ async function start(options = {}) {
     const { state, saveCreds } = await useMultiFileAuthState(config.waSessionDir);
     const registered = !!(state && state.creds && state.creds.registered);
 
-    if (!registered && !pairingPhone && config.pairPhone) {
-      pairingMode = true;
-      pairingPhone = config.pairPhone;
-    }
-
     const { version } = await fetchLatestBaileysVersion();
     const logger = pino({ level: 'warn' });
 
@@ -157,29 +193,8 @@ async function start(options = {}) {
 
       if (qr) {
         if (pairingMode && pairingPhone) {
-          if (!pairingCodeRequested) {
-            pairingCodeRequested = true;
-            try {
-              const code = await sock.requestPairingCode(pairingPhone);
-              schedulePairingTimeout();
-              if (pairingCallback) {
-                try { await pairingCallback(code, pairingPhone, 'code'); } catch {}
-              }
-            } catch (err) {
-              const message = err?.message || String(err);
-              console.error('[wa] requestPairingCode error:', message);
-              pairingMode = false;
-              pairingCodeRequested = false;
-              clearPairingTimer();
-              if (pairingCallback) {
-                try { await pairingCallback(null, pairingPhone, 'fallback_qr', message); } catch {}
-              }
-              await sendQRToTelegram(qr);
-            }
-          }
           return;
         }
-
         status = 'awaiting_qr';
         await sendQRToTelegram(qr);
       }
@@ -187,8 +202,7 @@ async function start(options = {}) {
       if (connection === 'close') {
         const code = lastDisconnect?.error?.output?.statusCode;
         const reason = lastDisconnect?.error?.message || '';
-        const wasPairing = pairingMode && status !== 'connected';
-        const prevStatus = status;
+        const wasPairing = pairingMode;
         status = 'disconnected';
         clearPairingTimer();
 
@@ -199,36 +213,28 @@ async function start(options = {}) {
           pairingMode = false;
           pairingPhone = null;
           pairingCodeRequested = false;
+          suppressReconnect = false;
           cleanupSocket();
-          if (pairingCallback && !suppressReconnect) {
+          if (pairingCallback && code !== DisconnectReason.loggedOut) {
             try {
-              await pairingCallback(null, phone, 'error', `Conexão fechada durante pareamento (${code || 'sem código'} ${reason}).`);
+              await pairingCallback(null, phone, 'error', `Conexão encerrada (${code || 'sem código'} ${reason}).`);
             } catch {}
-          }
-          if (!suppressReconnect) {
-            setTimeout(() => start({ resetPairing: true }).catch(() => {}), 3000);
           }
           return;
         }
 
         const shouldReconnect = code !== DisconnectReason.loggedOut && !suppressReconnect;
 
-        if (shouldReconnect && prevStatus !== 'awaiting_qr') {
+        if (shouldReconnect) {
           cleanupSocket();
           setTimeout(() => start().catch((err) => console.error('[wa] reconnect error:', err.message)), 3000);
         } else if (code === DisconnectReason.loggedOut) {
           cleanupSocket();
           safeRemoveSession();
-          pairingMode = false;
-          pairingPhone = null;
-          pairingCodeRequested = false;
           suppressReconnect = false;
           setTimeout(() => start().catch((err) => console.error('[wa] restart error:', err.message)), 3000);
         } else {
           cleanupSocket();
-          if (!suppressReconnect) {
-            setTimeout(() => start().catch((err) => console.error('[wa] reconnect error:', err.message)), 3000);
-          }
         }
       } else if (connection === 'open') {
         status = 'connected';
@@ -269,6 +275,12 @@ async function start(options = {}) {
       }
     });
 
+    if (pairingMode && pairingPhone && !registered) {
+      requestPairingCodeWithRetry(sock, pairingPhone).catch((err) => {
+        console.error('[wa] requestPairingCodeWithRetry fatal:', err.message);
+      });
+    }
+
     return sock;
   } finally {
     starting = false;
@@ -284,13 +296,7 @@ async function requestPairing(phoneNumber) {
   suppressReconnect = true;
   clearPairingTimer();
   cleanupSocket();
-
-  if (fs.existsSync(config.waSessionDir)) {
-    const entries = fs.readdirSync(config.waSessionDir);
-    if (entries.length > 0) {
-      safeRemoveSession();
-    }
-  }
+  safeRemoveSession();
 
   pairingMode = true;
   pairingPhone = digits;
@@ -298,7 +304,7 @@ async function requestPairing(phoneNumber) {
   status = 'disconnected';
   suppressReconnect = false;
 
-  await new Promise((resolve) => setTimeout(resolve, 1500));
+  await sleep(1000);
   return start({ phoneNumber: digits });
 }
 
