@@ -7,6 +7,7 @@ const sender = require('../whatsapp/sender');
 const router = require('../router');
 const whatsapp = require('../whatsapp/connection');
 const module1 = require('./module1');
+const module3 = require('./module3');
 
 const conversionSessions = new Map();
 
@@ -331,10 +332,9 @@ async function init() {
 
   registerHandlers();
 
-  const module3 = require('./module3');
-  if (module3.setCommissionHook) {
-    module3.setCommissionHook(async (indicadoId, operation, amount) => {
-      await awardCommission(indicadoId, operation, amount);
+  if (module3.addPurchaseCompleteHook) {
+    module3.addPurchaseCompleteHook(async (payload) => {
+      await awardCommission(payload.userId, payload.operationType, payload.amount);
     });
   }
 
