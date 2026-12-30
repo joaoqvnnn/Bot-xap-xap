@@ -18,6 +18,14 @@ async function getLastByUser(userId) {
   return rows[0] || null;
 }
 
+async function getAllByUser(userId) {
+  const { rows } = await db.query(
+    'SELECT * FROM purchases WHERE user_id = $1 ORDER BY created_at DESC',
+    [userId]
+  );
+  return rows;
+}
+
 async function countByUser(userId) {
   const { rows } = await db.query(
     'SELECT COUNT(*)::int AS count FROM purchases WHERE user_id = $1',
@@ -34,4 +42,4 @@ async function markCompleted(id) {
   return rows[0] || null;
 }
 
-module.exports = { create, getLastByUser, countByUser, markCompleted };
+module.exports = { create, getLastByUser, getAllByUser, countByUser, markCompleted };
