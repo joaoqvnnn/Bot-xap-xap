@@ -13,6 +13,9 @@ const emailService = require('../services/email');
 const recovery = require('../services/productRecovery');
 
 const PAGE_SIZE = 8;
+let commissionHook = null;
+
+function setCommissionHook(fn) { commissionHook = fn; }
 
 function formatBRL(v) {
   return Number(v).toFixed(2).replace('.', ',');
@@ -288,6 +291,14 @@ async function handleConfirmPurchase(sock, jid, user) {
     const text = await variablesService.replaceVariables(successData?.text || '', ctx);
     const finalButtons = await resolveButtons(buttons, ctx);
     await sender.sendMessageWithButtons(sock, jid, text, finalButtons);
+
+    if (commissionHook) {
+      try {
+        await commissionHook(user.id, 'Compra de Assinatura', product.price);
+      } catch (err) {
+        console.error('[module3] commission hook error:', err.message);
+      }
+    }
   } catch (err) {
     await client.query('ROLLBACK');
     console.error('[module3] purchase error:', err.message);
@@ -612,4 +623,4 @@ async function init() {
   console.log('[module3] inicializado');
 }
 
-module.exports = { init, sendMessageKey, buildContext };
+module.exports = { init, sendMessageKey, buildContext, setCommissionHook };
