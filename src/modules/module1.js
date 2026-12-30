@@ -85,7 +85,7 @@ async function handleVerifyClick(sock, jid, user) {
 async function handleVerifiedButton(sock, jid, user, buttonId) {
   const handled = await router.routeButton(sock, jid, user, buttonId);
   if (!handled) {
-    console.log(`[module1] botão não roteado ainda: ${buttonId}`);
+    console.log(`[module1] botão não roteado: ${buttonId}`);
     await sendMessageKey(sock, jid, 'welcome', buildContext(user));
   }
 }
@@ -97,12 +97,15 @@ async function handleMessage(sock, msg) {
   if (jid.endsWith('@g.us')) return;
   if (jid.endsWith('@newsletter')) return;
 
+  console.log(`[module1] handleMessage jid=${jid}`);
+
   const pushName = msg.pushName || '';
   const phoneNumber = jid.replace(/@.*$/, '').replace(/:\d+$/, '');
 
   let user = await usersService.getUserByJid(jid);
   if (!user) {
     user = await usersService.createUser(jid, pushName, phoneNumber);
+    console.log(`[module1] novo usuário criado: ${jid}`);
   } else if (pushName && user.push_name !== pushName) {
     user = await usersService.createUser(jid, pushName, phoneNumber);
   }
@@ -110,9 +113,13 @@ async function handleMessage(sock, msg) {
   const buttonId = sender.getSelectedButtonId(msg);
 
   const preHandled = await router.runPreMessageHandlers(sock, jid, user, msg);
-  if (preHandled) return;
+  if (preHandled) {
+    console.log(`[module1] pre-handled para ${jid}`);
+    return;
+  }
 
   if (!user.is_verified) {
+    console.log(`[module1] usuário ${jid} não verificado (state=${user.current_state})`);
     if (buttonId === 'verify_participation') {
       await handleVerifyClick(sock, jid, user);
       return;
@@ -123,6 +130,7 @@ async function handleMessage(sock, msg) {
   }
 
   if (buttonId) {
+    console.log(`[module1] botão ${buttonId} para ${jid}`);
     await handleVerifiedButton(sock, jid, user, buttonId);
     return;
   }
