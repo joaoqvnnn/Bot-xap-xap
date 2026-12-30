@@ -50,6 +50,7 @@ function init(whatsappModule) {
 
   bot.onText(/\/start/, async (msg) => {
     if (!isAdmin(msg)) return;
+
     const status = escapeHtml(whatsapp.getStatus());
 
     await bot.sendMessage(
@@ -132,7 +133,9 @@ function init(whatsappModule) {
 
   bot.onText(/^\/(logout|desconectar)$/, async (msg) => {
     if (!isAdmin(msg)) return;
+
     const sock = whatsapp.getSocket();
+
     if (sock) {
       try {
         await sock.logout();
@@ -147,26 +150,35 @@ function init(whatsappModule) {
 
   bot.onText(/^\/setgrupo(?:\s+(.+))?$/, async (msg, match) => {
     if (!isAdmin(msg)) return;
+
     const arg = (match && match[1] ? match[1] : '').trim();
+
     if (!arg) {
       await bot.sendMessage(adminId, 'Uso: <code>/setgrupo &lt;link do grupo ou JID&gt;</code>', { parse_mode: 'HTML' });
       return;
     }
+
     const sock = whatsapp.getSocket();
+
     if (!sock || whatsapp.getStatus() !== 'connected') {
       await bot.sendMessage(adminId, '❌ WhatsApp não está conectado.');
       return;
     }
+
     try {
       let jid = arg;
       const linkMatch = arg.match(/chat\.whatsapp\.com\/([A-Za-z0-9]+)/);
+
       if (linkMatch) {
         const info = await sock.groupGetInviteInfo(linkMatch[1]);
         if (!info || !info.id) throw new Error('Não foi possível resolver o link do grupo.');
         jid = info.id;
       }
+
       if (!jid.endsWith('@g.us')) throw new Error('JID inválido. Precisa terminar com @g.us');
+
       await messagesService.setSetting('group_jid', jid);
+
       await bot.sendMessage(
         adminId,
         `✅ Grupo configurado!\n<code>${escapeHtml(jid)}</code>`,
@@ -183,26 +195,35 @@ function init(whatsappModule) {
 
   bot.onText(/^\/setcanal(?:\s+(.+))?$/, async (msg, match) => {
     if (!isAdmin(msg)) return;
+
     const arg = (match && match[1] ? match[1] : '').trim();
+
     if (!arg) {
       await bot.sendMessage(adminId, 'Uso: <code>/setcanal &lt;link do canal ou JID&gt;</code>', { parse_mode: 'HTML' });
       return;
     }
+
     const sock = whatsapp.getSocket();
+
     if (!sock || whatsapp.getStatus() !== 'connected') {
       await bot.sendMessage(adminId, '❌ WhatsApp não está conectado.');
       return;
     }
+
     try {
       let jid = arg;
       const linkMatch = arg.match(/whatsapp\.com\/channel\/([A-Za-z0-9]+)/);
+
       if (linkMatch) {
         const meta = await sock.newsletterMetadata('invite', linkMatch[1]);
         if (!meta || !meta.id) throw new Error('Não foi possível resolver o link do canal.');
         jid = meta.id;
       }
+
       if (!jid.endsWith('@newsletter')) throw new Error('JID inválido. Precisa terminar com @newsletter');
+
       await messagesService.setSetting('channel_jid', jid);
+
       await bot.sendMessage(
         adminId,
         `✅ Canal configurado!\n<code>${escapeHtml(jid)}</code>`,
@@ -219,18 +240,24 @@ function init(whatsappModule) {
 
   bot.onText(/\/settings/, async (msg) => {
     if (!isAdmin(msg)) return;
+
     const { rows } = await db.query('SELECT key, value FROM settings ORDER BY key ASC');
+
     const text = rows.length
       ? rows.map((r) => `• <code>${escapeHtml(r.key)}</code> = ${escapeHtml(r.value)}`).join('\n')
       : '(vazio)';
+
     await bot.sendMessage(adminId, `⚙️ <b>Configurações</b>\n\n${text}`, { parse_mode: 'HTML' });
   });
 
   bot.onText(/\/set_setting (\S+) ([\s\S]+)/, async (msg, match) => {
     if (!isAdmin(msg)) return;
+
     const key = match[1];
     const value = match[2].trim();
+
     await messagesService.setSetting(key, value);
+
     await bot.sendMessage(
       adminId,
       `✅ setting <code>${escapeHtml(key)}</code> atualizado.`,
@@ -240,21 +267,27 @@ function init(whatsappModule) {
 
   bot.onText(/\/messages/, async (msg) => {
     if (!isAdmin(msg)) return;
+
     const { rows } = await db.query('SELECT key FROM messages ORDER BY key ASC');
+
     const text = rows.length
       ? rows.map((r) => `• <code>${escapeHtml(r.key)}</code>`).join('\n')
       : '(vazio)';
+
     await bot.sendMessage(adminId, `📝 <b>Mensagens</b>\n\n${text}`, { parse_mode: 'HTML' });
   });
 
   bot.onText(/\/edit_message (\S+) ([\s\S]+)/, async (msg, match) => {
     if (!isAdmin(msg)) return;
+
     const key = match[1];
     const text = match[2].replace(/\\n/g, '\n');
+
     const { rowCount } = await db.query(
       'UPDATE messages SET text = $1, updated_at = NOW() WHERE key = $2',
       [text, key]
     );
+
     if (rowCount === 0) {
       await bot.sendMessage(adminId, `⚠️ Mensagem '${escapeHtml(key)}' não encontrada.`, { parse_mode: 'HTML' });
     } else {
@@ -264,37 +297,47 @@ function init(whatsappModule) {
 
   bot.onText(/\/products/, async (msg) => {
     if (!isAdmin(msg)) return;
+
     const products = await productsService.getAllActive();
+
     if (!products.length) {
       await bot.sendMessage(adminId, 'Nenhum produto cadastrado.');
       return;
     }
+
     const lines = products.map((p) => {
       const available = Number(p.stock) - Number(p.stock_reserved);
       const price = Number(p.price).toFixed(2).replace('.', ',');
+
       return (
         `#${p.id} • ${escapeHtml(p.emoji || '')} <b>${escapeHtml(p.name)}</b>\n` +
         `  R$ ${price} | Estoque: ${available}\n` +
         `  ${escapeHtml(p.activation_url || '-')}`
       );
     });
+
     await bot.sendMessage(adminId, `📦 <b>Produtos</b>\n\n${lines.join('\n\n')}`, { parse_mode: 'HTML' });
   });
 
   bot.onText(/\/add_product (.+)/, async (msg, match) => {
     if (!isAdmin(msg)) return;
+
     const parts = match[1].split('|').map((s) => s.trim());
+
     if (parts.length < 3) {
       await bot.sendMessage(adminId, '❌ Formato: /add_product nome|preco|estoque|emoji|url|categoria');
       return;
     }
+
     const [name, priceStr, stockStr, emoji, url, category] = parts;
     const price = parseFloat(priceStr.replace(',', '.'));
     const stock = parseInt(stockStr, 10);
+
     if (!Number.isFinite(price) || !Number.isFinite(stock)) {
       await bot.sendMessage(adminId, '❌ Preço ou estoque inválido.');
       return;
     }
+
     try {
       const prod = await productsService.create({
         name,
@@ -305,6 +348,7 @@ function init(whatsappModule) {
         activation_url: url || null,
         category: category || null
       });
+
       await bot.sendMessage(
         adminId,
         `✅ Produto #${prod.id} <b>${escapeHtml(prod.name)}</b> criado.`,
@@ -317,20 +361,27 @@ function init(whatsappModule) {
 
   bot.onText(/\/edit_product (\d+)\|([^|]+)\|(.+)/, async (msg, match) => {
     if (!isAdmin(msg)) return;
+
     const id = parseInt(match[1], 10);
     const field = match[2].trim();
     const value = match[3].trim();
+
     const allowed = ['name', 'emoji', 'price', 'stock', 'description', 'activation_url', 'category', 'is_active'];
+
     if (!allowed.includes(field)) {
       await bot.sendMessage(adminId, `❌ Campo inválido. Permitidos: ${allowed.join(', ')}`);
       return;
     }
+
     let parsed = value;
+
     if (field === 'price') parsed = parseFloat(value.replace(',', '.'));
     if (field === 'stock') parsed = parseInt(value, 10);
     if (field === 'is_active') parsed = value.toLowerCase() === 'true' || value === '1';
+
     try {
       const prod = await productsService.update(id, { [field]: parsed });
+
       if (!prod) {
         await bot.sendMessage(adminId, `⚠️ Produto #${id} não encontrado.`);
       } else {
@@ -343,7 +394,9 @@ function init(whatsappModule) {
 
   bot.onText(/\/delete_product (\d+)/, async (msg, match) => {
     if (!isAdmin(msg)) return;
+
     const id = parseInt(match[1], 10);
+
     try {
       await productsService.remove(id);
       await bot.sendMessage(adminId, `✅ Produto #${id} desativado.`);
@@ -356,12 +409,16 @@ function init(whatsappModule) {
     try {
       const base64 = qrDataUrl.replace(/^data:image\/png;base64,/, '');
       const buffer = Buffer.from(base64, 'base64');
+
       await bot.sendPhoto(adminId, buffer, {
         caption: '📱 Escaneie o QR Code para conectar o WhatsApp.'
       });
     } catch (err) {
       console.error('[telegram] QR image error:', err.message);
-      try { await bot.sendMessage(adminId, `📱 QR Code:\n\n${qrString}`); } catch {}
+
+      try {
+        await bot.sendMessage(adminId, `📱 QR Code:\n\n${qrString}`);
+      } catch {}
     }
   });
 
@@ -369,6 +426,7 @@ function init(whatsappModule) {
     try {
       if (event === 'code' && code) {
         const formatted = formatPairingCode(code);
+
         await bot.sendMessage(
           adminId,
           `🔑 <b>Código de pareamento:</b> <code>${escapeHtml(formatted)}</code>\n\n` +
@@ -376,6 +434,15 @@ function init(whatsappModule) {
             `Digite o código acima no seu celular.\n\n` +
             `📞 Número: <b>${escapeHtml(phone)}</b>\n` +
             `⏳ Você tem <b>5 minutos</b> para concluir a conexão.`,
+          { parse_mode: 'HTML' }
+        );
+      } else if (event === 'rate_limit') {
+        await bot.sendMessage(
+          adminId,
+          `⏳ <b>Limite de tentativas atingido (rate-overlimit).</b>\n\n` +
+            `O WhatsApp bloqueou novas solicitações para este número por excesso de tentativas.\n\n` +
+            `🔄 Uma nova tentativa será feita automaticamente em <b>5 minutos</b>.\n` +
+            `Enquanto isso, não envie novos comandos /connect.`,
           { parse_mode: 'HTML' }
         );
       } else if (event === 'timeout') {
