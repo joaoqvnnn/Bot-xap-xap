@@ -36,6 +36,10 @@ function maskEmail(email) {
   return visible + '*'.repeat(Math.max(4, email.length - 6));
 }
 
+function validEmail(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
 function buildContext(user, extra = {}) {
   const phone = (user.whatsapp_jid || '').replace(/@.*$/, '').replace(/:\d+$/, '');
   return {
@@ -47,34 +51,72 @@ function buildContext(user, extra = {}) {
   };
 }
 
-async function resolveButtons(buttons, ctx) {
+async function resolveButtons(buttons, ctx, extraData = {}) {
   const resolved = [];
   for (const btn of buttons) {
     const action = { ...(btn.action_data || {}) };
+
     if (btn.type === 'link' && action.url_setting) {
       action.url = (await messagesService.getSetting(action.url_setting)) || '';
     }
+
+    if (btn.type === 'link' && action.url_from_product && extraData.product) {
+      action.url = extraData.product.activation_url || '';
+    }
+
     if (btn.type === 'copy' && action.copy) {
       action.copy = await variablesService.replaceVariables(action.copy, ctx);
     }
+
+    if (btn.type === 'flow' && action.flow_setting) {
+      const flowId = await messagesService.getSetting(action.flow_setting);
+      if (flowId && flowId.trim()) {
+        action.flow_id = flowId.trim();
+      } else {
+        delete action.flow_id;
+      }
+
+      if (extraData.productId && action.callback === 'module3_recovery_view_product') {
+        action.flow_action_payload = {
+          ...(action.flow_action_payload || {}),
+          data: { product_id: String(extraData.productId) }
+        };
+      }
+
+      if (action.callback === 'module3_view_credentials') {
+        action.flow_action_payload = {
+          ...(action.flow_action_payload || {}),
+          data: {
+            registered: extraData.registered ? 'true' : 'false',
+            email: ctx.maskedEmail || ''
+          }
+        };
+      }
+
+      if (action.callback === 'module3_validate_code') {
+        action.flow_action_payload = {
+          ...(action.flow_action_payload || {}),
+          data: {
+            email: ctx.maskedEmail || ''
+          }
+        };
+      }
+    }
+
     resolved.push({ ...btn, action_data: action });
   }
   return resolved;
 }
 
-async function sendMessageKey(sock, jid, key, ctx) {
+async function sendMessageKey(sock, jid, key, ctx, extraData = {}) {
   const data = await messagesService.getMessageWithButtons(key);
   if (!data) {
     console.error(`[module3] message not found: ${key}`);
     return;
   }
   const text = await variablesService.replaceVariables(data.text, ctx);
-  const buttons = await resolveButtons(data.buttons, ctx);
+  const buttons = await resolveButtons(data.buttons, ctx, extraData);
   await sender.sendMessageWithButtons(sock, jid, text, buttons);
-}
-
-function validEmail(email) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
 async function sendCodeEmail(user, code) {
@@ -93,6 +135,46 @@ async function sendCredentialsEmail(user, password) {
 
 async function showPremiumIntro(sock, jid, user) {
   await sendMessageKey(sock, jid, 'module3_premium_intro', buildContext(user));
+  await usersService.updateUserState(jid, 'main_menu');
+}
+
+function buildServicesSections(products, page) {
+  const totalPages = Math.max(1, Math.ceil(products.length / PAGE_SIZE));
+  const p = Math.max(1, Math.min(page, totalPages));
+  const start = (p - 1) * PAGE_SIZE;
+  const slice = products.slice(start, start + PAGE_SIZE);
+
+  const rows = slice.map((prod) => {
+    const available = Number(prod.stock) - Number(prod.stock_reserved);
+    return {
+      header: '',
+      title: `${prod.emoji || ''} ${prod.name}`.trim(),
+      description: `💰 R$ ${formatBRL(prod.price)} | 📦 Estoque: ${available}`,
+      id: `view_service_${prod.id}`
+    };
+  });
+
+  const navRows = [];
+  if (p < totalPages) {
+    navRows.push({
+      header: '',
+      title: '➡️ Próxima Página',
+      description: 'Ver mais serviços',
+      id: `services_page_${p + 1}`
+    });
+  }
+  navRows.push({
+    header: '',
+    title: '🏠 Menu Principal',
+    description: 'Voltar ao início',
+    id: 'main_menu'
+  });
+
+  const sections = [
+    { title: '📁 Assinaturas Premium', rows }
+  ];
+  sections.push({ title: '🧭 Navegação', rows: navRows });
+  return { sections, page: p, totalPages };
 }
 
 async function showServicesList(sock, jid, user, page = 1) {
@@ -102,57 +184,27 @@ async function showServicesList(sock, jid, user, page = 1) {
     return;
   }
 
-  const totalPages = Math.max(1, Math.ceil(products.length / PAGE_SIZE));
-  const p = Math.max(1, Math.min(page, totalPages));
-  const start = (p - 1) * PAGE_SIZE;
-  const slice = products.slice(start, start + PAGE_SIZE);
-
-  const rows = slice.map((prod) => {
-    const available = prod.stock - prod.stock_reserved;
-    return {
-      title: `${prod.emoji || ''} ${prod.name}`.trim(),
-      description: `💰 R$ ${formatBRL(prod.price)} | 📦 Estoque: ${available}`,
-      rowId: `view_service_${prod.id}`
-    };
-  });
-
-  const navRows = [];
-  if (p > 1) navRows.push({ title: '⬅️ Página Anterior', rowId: `services_page_${p - 1}` });
-  if (p < totalPages) navRows.push({ title: '➡️ Próxima Página', rowId: `services_page_${p + 1}` });
-  navRows.push({ title: '🏠 Menu Principal', rowId: 'main_menu' });
-
-  const sections = [
-    { title: '📁 Assinaturas Premium', rows }
-  ];
-  if (navRows.length) sections.push({ title: '🧭 Navegação', rows: navRows });
-
-  const titleMsg = await messagesService.getMessage('module3_services_list');
-  const text = await variablesService.replaceVariables(
-    titleMsg?.text || '📁 *Assinaturas Premium*\n\nToque em uma opção para ver mais detalhes:',
+  const { sections, page: currentPage, totalPages } = buildServicesSections(products, page);
+  const listMsg = await messagesService.getMessage('module3_services_list');
+  const baseText = await variablesService.replaceVariables(
+    listMsg?.text || '📁 Ver Serviços\n\n📁 Assinaturas Premium',
     buildContext(user)
   );
 
-  try {
-    await sock.sendMessage(jid, {
-      text,
-      footer: `Página ${p}/${totalPages}`,
-      title: '📁 Ver Serviços',
-      buttonText: 'Ver Serviços',
-      sections
-    });
-  } catch (err) {
-    console.error('[module3] list message error, falling back to text:', err.message);
-    const lines = slice.map((prod) => {
-      const available = prod.stock - prod.stock_reserved;
-      return `• ${prod.emoji || ''} *${prod.name}*\n  💰 R$ ${formatBRL(prod.price)} | 📦 Estoque: ${available}\n  Digite: /ver ${prod.id}`;
-    });
-    const fallbackButtons = [
-      ...(p > 1 ? [{ label: '⬅️ Anterior', type: 'reply', action_data: { callback: `services_page_${p - 1}` }, order_index: 0 }] : []),
-      ...(p < totalPages ? [{ label: '➡️ Próxima Página', type: 'reply', action_data: { callback: `services_page_${p + 1}` }, order_index: 1 }] : []),
-      { label: '🏠 Menu Principal', type: 'reply', action_data: { callback: 'main_menu' }, order_index: 2 }
-    ];
-    await sender.sendMessageWithButtons(sock, jid, `${text}\n\n${lines.join('\n\n')}`, fallbackButtons);
-  }
+  const buttons = [
+    {
+      label: '📁 Assinaturas Premium',
+      type: 'list',
+      action_data: {
+        title: '📁 Assinaturas Premium',
+        sections
+      },
+      order_index: 0
+    }
+  ];
+
+  const textWithHint = `${baseText}\n\n📄 Página ${currentPage}/${totalPages}\n\nToque para selecionar um item.`;
+  await sender.sendMessageWithButtons(sock, jid, textWithHint, buttons);
 }
 
 async function showServiceDetails(sock, jid, user, productId) {
@@ -162,7 +214,7 @@ async function showServiceDetails(sock, jid, user, productId) {
     return;
   }
 
-  const available = product.stock - product.stock_reserved;
+  const available = Number(product.stock) - Number(product.stock_reserved);
 
   await db.query(
     `UPDATE users SET last_viewed_product_id = $1, last_viewed_product_at = NOW(),
@@ -170,44 +222,59 @@ async function showServiceDetails(sock, jid, user, productId) {
     [productId, user.id]
   );
 
-  const ctx = buildContext(user, {
+  const { rows } = await db.query('SELECT * FROM users WHERE id = $1', [user.id]);
+  const freshUser = rows[0] || user;
+
+  const ctx = buildContext(freshUser, {
     serviceName: product.name,
     value: formatBRL(product.price),
     stock: String(available),
     productEmoji: product.emoji || ''
   });
 
-  const data = await messagesService.getMessageWithButtons('module3_service_details');
-  if (!data) return;
-  const text = await variablesService.replaceVariables(data.text, ctx);
-  const buttons = await resolveButtons(data.buttons, ctx);
-  await sender.sendMessageWithButtons(sock, jid, text, buttons);
+  const headerMsg = await messagesService.getMessage('module3_service_details_header');
+  const headerText = await variablesService.replaceVariables(
+    headerMsg?.text || '{NOME_SERVIÇO}\n💰 R$ {VALOR} | 📦 Estoque: {ESTOQUE}',
+    ctx
+  );
+  await sock.sendMessage(jid, { text: headerText });
+
+  await sendMessageKey(sock, jid, 'module3_service_details', ctx);
+  await usersService.updateUserState(jid, 'main_menu');
 }
 
 async function handleBuyClick(sock, jid, user) {
-  if (!user.last_viewed_product_id) {
-    await showServicesList(sock, jid, user, 1);
+  const { rows: freshRows } = await db.query('SELECT * FROM users WHERE id = $1', [user.id]);
+  const freshUser = freshRows[0] || user;
+
+  if (!freshUser.last_viewed_product_id) {
+    await showServicesList(sock, jid, freshUser, 1);
     return;
   }
-  const product = await productsService.getById(user.last_viewed_product_id);
+
+  const product = await productsService.getById(freshUser.last_viewed_product_id);
   if (!product || !product.is_active) {
-    await sendMessageKey(sock, jid, 'module3_no_products', buildContext(user));
+    await sendMessageKey(sock, jid, 'module3_no_products', buildContext(freshUser));
     return;
   }
-  const available = product.stock - product.stock_reserved;
+
+  const available = Number(product.stock) - Number(product.stock_reserved);
   if (available <= 0) {
-    await sendMessageKey(sock, jid, 'module3_out_of_stock', buildContext(user));
+    await sendMessageKey(sock, jid, 'module3_out_of_stock', buildContext(freshUser));
     return;
   }
 
-  await db.query('UPDATE users SET purchase_confirm_product_id = $1, updated_at = NOW() WHERE id = $2', [product.id, user.id]);
-  await usersService.updateUserState(jid, 'module3_confirming_purchase');
+  await db.query(
+    'UPDATE users SET purchase_confirm_product_id = $1, updated_at = NOW() WHERE id = $2',
+    [product.id, freshUser.id]
+  );
 
-  const ctx = buildContext(user, {
+  const ctx = buildContext(freshUser, {
     serviceName: product.name,
     value: formatBRL(product.price),
     stock: String(available)
   });
+
   await sendMessageKey(sock, jid, 'module3_purchase_confirm', ctx);
 }
 
@@ -218,26 +285,26 @@ async function handleCancelPurchase(sock, jid, user) {
 }
 
 async function handleConfirmPurchase(sock, jid, user) {
-  const productId = user.purchase_confirm_product_id || user.last_viewed_product_id;
+  const { rows: freshRows } = await db.query('SELECT * FROM users WHERE id = $1', [user.id]);
+  const freshUser = freshRows[0] || user;
+  const productId = freshUser.purchase_confirm_product_id || freshUser.last_viewed_product_id;
+
   if (!productId) {
-    await usersService.updateUserState(jid, 'main_menu');
-    await sendMessageKey(sock, jid, 'module3_no_products', buildContext(user));
+    await sendMessageKey(sock, jid, 'module3_no_products', buildContext(freshUser));
     return;
   }
 
   const product = await productsService.getById(productId);
   if (!product || !product.is_active) {
-    await db.query('UPDATE users SET purchase_confirm_product_id = NULL WHERE id = $1', [user.id]);
-    await usersService.updateUserState(jid, 'main_menu');
-    await sendMessageKey(sock, jid, 'module3_no_products', buildContext(user));
+    await db.query('UPDATE users SET purchase_confirm_product_id = NULL WHERE id = $1', [freshUser.id]);
+    await sendMessageKey(sock, jid, 'module3_no_products', buildContext(freshUser));
     return;
   }
 
-  const available = product.stock - product.stock_reserved;
+  const available = Number(product.stock) - Number(product.stock_reserved);
   if (available <= 0) {
-    await db.query('UPDATE users SET purchase_confirm_product_id = NULL WHERE id = $1', [user.id]);
-    await usersService.updateUserState(jid, 'main_menu');
-    await sendMessageKey(sock, jid, 'module3_out_of_stock', buildContext(user));
+    await db.query('UPDATE users SET purchase_confirm_product_id = NULL WHERE id = $1', [freshUser.id]);
+    await sendMessageKey(sock, jid, 'module3_out_of_stock', buildContext(freshUser));
     return;
   }
 
@@ -245,22 +312,23 @@ async function handleConfirmPurchase(sock, jid, user) {
   try {
     await client.query('BEGIN');
 
-    const { rows: userRows } = await client.query('SELECT * FROM users WHERE id = $1 FOR UPDATE', [user.id]);
-    const freshUser = userRows[0];
-    if (Number(freshUser.balance) < Number(product.price)) {
+    const { rows: lockRows } = await client.query('SELECT * FROM users WHERE id = $1 FOR UPDATE', [freshUser.id]);
+    const lockedUser = lockRows[0];
+
+    if (Number(lockedUser.balance) < Number(product.price)) {
       await client.query('ROLLBACK');
-      await db.query('UPDATE users SET purchase_confirm_product_id = NULL WHERE id = $1', [user.id]);
-      await usersService.updateUserState(jid, 'main_menu');
-      await sendMessageKey(sock, jid, 'module3_insufficient_balance', buildContext(freshUser));
+      await db.query('UPDATE users SET purchase_confirm_product_id = NULL WHERE id = $1', [freshUser.id]);
+      await sendMessageKey(sock, jid, 'module3_insufficient_balance', buildContext(lockedUser));
       return;
     }
 
-    await client.query(
+    const { rows: updatedUserRows } = await client.query(
       `UPDATE users SET balance = balance - $1, purchase_confirm_product_id = NULL,
          last_viewed_product_id = NULL, recovery_sent = FALSE, updated_at = NOW()
-       WHERE id = $2`,
-      [product.price, user.id]
+       WHERE id = $2 RETURNING *`,
+      [product.price, freshUser.id]
     );
+    const updatedUser = updatedUserRows[0];
 
     await client.query(
       `UPDATE products SET stock_reserved = stock_reserved + 1, updated_at = NOW() WHERE id = $1`,
@@ -270,56 +338,38 @@ async function handleConfirmPurchase(sock, jid, user) {
     await client.query(
       `INSERT INTO purchases (user_id, product_id, product_name, amount, status)
        VALUES ($1, $2, $3, $4, 'processing')`,
-      [user.id, product.id, product.name, product.price]
+      [freshUser.id, product.id, product.name, product.price]
     );
 
     await client.query('COMMIT');
 
-    const { rows: refreshed } = await db.query('SELECT * FROM users WHERE id = $1', [user.id]);
-    const updated = refreshed[0];
-
     await usersService.updateUserState(jid, 'main_menu');
 
-    const ctx = buildContext(updated, {
+    const ctx = buildContext(updatedUser, {
       serviceName: product.name,
       value: formatBRL(product.price),
-      newBalance: formatBRL(updated.balance),
+      newBalance: formatBRL(updatedUser.balance),
       stock: String(available - 1)
     });
 
-    const successData = await messagesService.getMessageWithButtons('module3_purchase_success');
-    let buttons = successData ? [...successData.buttons] : [];
-
-    buttons = buttons.map((b) => {
-      if (b.type === 'link' && b.action_data?.url_from_product) {
-        return { ...b, action_data: { url: product.activation_url || '' } };
-      }
-      return b;
+    await sendMessageKey(sock, jid, 'module3_purchase_success', ctx, {
+      product,
+      registered: !!updatedUser.credentials_registered
     });
 
-    const text = await variablesService.replaceVariables(successData?.text || '', ctx);
-    const finalButtons = await resolveButtons(buttons, ctx);
-    await sender.sendMessageWithButtons(sock, jid, text, finalButtons);
-
     const payload = {
-      userId: user.id,
+      userId: freshUser.id,
       productId: product.id,
       product,
       amount: product.price,
       operationType: 'Compra de Assinatura'
     };
     for (const hook of purchaseCompleteHooks) {
-      try {
-        await hook(payload);
-      } catch (err) {
-        console.error('[module3] purchase hook error:', err.message);
-      }
+      try { await hook(payload); } catch (err) { console.error('[module3] hook error:', err.message); }
     }
   } catch (err) {
     await client.query('ROLLBACK');
     console.error('[module3] purchase error:', err.message);
-    await usersService.updateUserState(jid, 'main_menu');
-    await sendMessageKey(sock, jid, 'module3_insufficient_balance', buildContext(user));
   } finally {
     client.release();
   }
@@ -332,223 +382,278 @@ async function handleViewCredentials(sock, jid, user) {
     return;
   }
 
-  if (user.credentials_registered && user.email) {
-    await usersService.updateUserState(jid, 'module3_credentials_password');
-    await sendMessageKey(sock, jid, 'module3_creds_email_prefilled', buildContext(user, {
-      maskedEmail: maskEmail(user.email)
-    }));
-  } else {
-    await usersService.updateUserState(jid, 'module3_credentials_email');
-    await sendMessageKey(sock, jid, 'module3_creds_prompt_email', buildContext(user));
-  }
-}
-
-async function handleCredentialsEmail(sock, jid, user, msg) {
-  const text = (sender.extractText(msg) || '').trim();
-  if (!text) return false;
-
-  if (text.toLowerCase() === '/cancelar') {
-    await usersService.updateUserState(jid, 'main_menu');
-    await sendMessageKey(sock, jid, 'module3_creds_cancelled', buildContext(user));
-    return true;
-  }
-
-  if (!validEmail(text)) {
-    await sendMessageKey(sock, jid, 'module3_creds_email_invalid', buildContext(user));
-    return true;
-  }
-
-  await db.query('UPDATE users SET email = $1, updated_at = NOW() WHERE id = $2', [text, user.id]);
-  await usersService.updateUserState(jid, 'module3_credentials_password');
-  await sendMessageKey(sock, jid, 'module3_creds_prompt_password', buildContext(user));
-  return true;
-}
-
-async function handleCredentialsPassword(sock, jid, user, msg) {
-  const text = (sender.extractText(msg) || '').trim();
-  if (!text) return false;
-
-  if (text.toLowerCase() === '/cancelar') {
-    await usersService.updateUserState(jid, 'main_menu');
-    await sendMessageKey(sock, jid, 'module3_creds_cancelled', buildContext(user));
-    return true;
-  }
-
-  if (text.length < 4) {
-    await sendMessageKey(sock, jid, 'module3_creds_password_short', buildContext(user));
-    return true;
-  }
-
-  await db.query('UPDATE users SET pending_credential_password = $1, updated_at = NOW() WHERE id = $2', [text, user.id]);
-
-  if (user.credentials_registered && user.email) {
-    await triggerCodeFlow(sock, jid, user);
-    return true;
-  }
-
-  await usersService.updateUserState(jid, 'module3_credentials_password_confirm');
-  await sendMessageKey(sock, jid, 'module3_creds_prompt_password_confirm', buildContext(user));
-  return true;
-}
-
-async function handleCredentialsPasswordConfirm(sock, jid, user, msg) {
-  const text = (sender.extractText(msg) || '').trim();
-  if (!text) return false;
-
-  if (text.toLowerCase() === '/cancelar') {
-    await usersService.updateUserState(jid, 'main_menu');
-    await sendMessageKey(sock, jid, 'module3_creds_cancelled', buildContext(user));
-    return true;
-  }
-
-  const { rows } = await db.query('SELECT pending_credential_password FROM users WHERE id = $1', [user.id]);
-  const saved = rows[0]?.pending_credential_password;
-
-  if (text !== saved) {
-    await sendMessageKey(sock, jid, 'module3_creds_password_mismatch', buildContext(user));
-    return true;
-  }
-
-  await triggerCodeFlow(sock, jid, user);
-  return true;
-}
-
-async function triggerCodeFlow(sock, jid, user) {
   const { rows } = await db.query('SELECT * FROM users WHERE id = $1', [user.id]);
-  const freshUser = rows[0];
-  if (!freshUser.email) {
-    await usersService.updateUserState(jid, 'module3_credentials_email');
-    await sendMessageKey(sock, jid, 'module3_creds_prompt_email', buildContext(freshUser));
+  const freshUser = rows[0] || user;
+  const isRegistered = !!(freshUser.credentials_registered && freshUser.email);
+
+  if (isRegistered) {
+    await sendMessageKey(sock, jid, 'module3_creds_screen_registered', buildContext(freshUser, {
+      maskedEmail: maskEmail(freshUser.email)
+    }), { registered: true });
+  } else {
+    await sendMessageKey(sock, jid, 'module3_creds_screen_new', buildContext(freshUser), { registered: false });
+  }
+
+  await usersService.updateUserState(jid, 'module3_waiting_creds_input');
+}
+
+async function processCredentialsSubmission(sock, jid, user, password, repeatPassword, email, isRegistered) {
+  const { rows } = await db.query('SELECT * FROM users WHERE id = $1', [user.id]);
+  const freshUser = rows[0] || user;
+
+  if (!validEmail(email)) {
+    await sendMessageKey(sock, jid, 'module3_creds_invalid_format', buildContext(freshUser));
+    await usersService.updateUserState(jid, 'module3_waiting_creds_input');
+    return;
+  }
+
+  if (!password || password.length < 1) {
+    await sendMessageKey(sock, jid, 'module3_creds_invalid_format', buildContext(freshUser));
+    await usersService.updateUserState(jid, 'module3_waiting_creds_input');
+    return;
+  }
+
+  if (!isRegistered) {
+    if (password !== repeatPassword) {
+      await sendMessageKey(sock, jid, 'module3_creds_invalid_format', buildContext(freshUser));
+      await usersService.updateUserState(jid, 'module3_waiting_creds_input');
+      return;
+    }
+  }
+
+  await db.query(
+    `UPDATE users SET pending_credential_password = $1, pending_credential_email = $2,
+       pending_credential_password_repeat = $3, email = $4, updated_at = NOW()
+     WHERE id = $5`,
+    [password, email, repeatPassword || null, email, freshUser.id]
+  );
+
+  await sendMessageKey(sock, jid, 'module3_flow_response_sent', buildContext(freshUser));
+
+  try {
+    const codeRow = await emailCodesService.generate(freshUser.id);
+    await sendCodeEmail({ ...freshUser, email }, codeRow.code);
+  } catch (err) {
+    console.error('[module3] send code error:', err.message);
+  }
+
+  const { rows: afterRows } = await db.query('SELECT * FROM users WHERE id = $1', [freshUser.id]);
+  const afterUser = afterRows[0] || freshUser;
+
+  await sendMessageKey(sock, jid, 'module3_creds_ask_code', buildContext(afterUser, {
+    maskedEmail: maskEmail(email)
+  }));
+  await usersService.updateUserState(jid, 'module3_waiting_code_input');
+}
+
+async function handleCredentialsInput(sock, jid, user, msg) {
+  const text = (sender.extractText(msg) || '').trim();
+  if (!text) return false;
+
+  if (text.toLowerCase() === '/cancelar') {
+    await usersService.updateUserState(jid, 'main_menu');
+    await sendMessageKey(sock, jid, 'module3_creds_cancelled', buildContext(user));
+    return true;
+  }
+
+  const { rows } = await db.query('SELECT * FROM users WHERE id = $1', [user.id]);
+  const freshUser = rows[0] || user;
+  const isRegistered = !!(freshUser.credentials_registered && freshUser.email);
+
+  const parts = text.split('|').map((s) => s.trim());
+
+  if (isRegistered) {
+    if (parts.length !== 2) {
+      await sendMessageKey(sock, jid, 'module3_creds_invalid_format', buildContext(freshUser));
+      return true;
+    }
+    const [password, email] = parts;
+    await processCredentialsSubmission(sock, jid, freshUser, password, null, email, true);
+    return true;
+  } else {
+    if (parts.length !== 3) {
+      await sendMessageKey(sock, jid, 'module3_creds_invalid_format', buildContext(freshUser));
+      return true;
+    }
+    const [password, repeatPassword, email] = parts;
+    await processCredentialsSubmission(sock, jid, freshUser, password, repeatPassword, email, false);
+    return true;
+  }
+}
+
+async function showCodeScreen(sock, jid, user) {
+  const { rows } = await db.query('SELECT * FROM users WHERE id = $1', [user.id]);
+  const freshUser = rows[0] || user;
+
+  await sendMessageKey(sock, jid, 'module3_code_screen', buildContext(freshUser, {
+    maskedEmail: maskEmail(freshUser.pending_credential_email || freshUser.email || '')
+  }), {
+    registered: !!freshUser.credentials_registered
+  });
+  await usersService.updateUserState(jid, 'module3_waiting_code_input');
+}
+
+async function handleResendCode(sock, jid, user) {
+  const { rows } = await db.query('SELECT * FROM users WHERE id = $1', [user.id]);
+  const freshUser = rows[0] || user;
+  const targetEmail = freshUser.pending_credential_email || freshUser.email;
+
+  if (!targetEmail) {
+    await handleViewCredentials(sock, jid, freshUser);
     return;
   }
 
   try {
-    const codeRow = await emailCodesService.generate(user.id);
-    await sendCodeEmail(freshUser, codeRow.code);
-    await usersService.updateUserState(jid, 'module3_credentials_code');
-    await sendMessageKey(sock, jid, 'module3_creds_code_sent', buildContext(freshUser, {
-      maskedEmail: maskEmail(freshUser.email)
-    }));
+    const codeRow = await emailCodesService.generate(freshUser.id);
+    await sendCodeEmail({ ...freshUser, email: targetEmail }, codeRow.code);
   } catch (err) {
-    console.error('[module3] code send error:', err.message);
-    await usersService.updateUserState(jid, 'main_menu');
-    await sendMessageKey(sock, jid, 'module3_creds_email_error', buildContext(freshUser));
+    console.error('[module3] resend code error:', err.message);
   }
+
+  await showCodeScreen(sock, jid, freshUser);
 }
 
-async function handleCredentialsCode(sock, jid, user, msg) {
-  const text = (sender.extractText(msg) || '').trim();
-  if (!text) return false;
+async function handleCodeSuccess(sock, jid, user) {
+  const { rows } = await db.query('SELECT * FROM users WHERE id = $1', [user.id]);
+  const freshUser = rows[0] || user;
 
-  if (text.toLowerCase() === '/cancelar') {
-    await usersService.updateUserState(jid, 'main_menu');
-    await sendMessageKey(sock, jid, 'module3_creds_cancelled', buildContext(user));
-    return true;
+  const email = freshUser.pending_credential_email || freshUser.email;
+  const password = freshUser.pending_credential_password || freshUser.product_password || '';
+
+  await db.query(
+    `UPDATE users SET credentials_registered = TRUE, email_verified = TRUE,
+       email = $1, product_password = $2, pending_credential_password = NULL,
+       pending_credential_email = NULL, pending_credential_password_repeat = NULL,
+       updated_at = NOW()
+     WHERE id = $3`,
+    [email, password, freshUser.id]
+  );
+
+  try {
+    await sendCredentialsEmail({ ...freshUser, email }, password);
+  } catch (err) {
+    console.error('[module3] send creds email error:', err.message);
   }
 
-  const codeRow = await emailCodesService.getActive(user.id);
+  await usersService.updateUserState(jid, 'main_menu');
+  await sendMessageKey(sock, jid, 'module3_code_success', buildContext(freshUser, {
+    maskedEmail: maskEmail(email)
+  }));
+}
+
+async function validateCode(sock, jid, user, code) {
+  const { rows } = await db.query('SELECT * FROM users WHERE id = $1', [user.id]);
+  const freshUser = rows[0] || user;
+  const email = freshUser.pending_credential_email || freshUser.email || '';
+
+  await sendMessageKey(sock, jid, 'module3_flow_response_sent', buildContext(freshUser, {
+    maskedEmail: maskEmail(email)
+  }));
+
+  const codeRow = await emailCodesService.getActive(freshUser.id);
   if (!codeRow) {
     await usersService.updateUserState(jid, 'main_menu');
-    await sendMessageKey(sock, jid, 'module3_creds_code_expired', buildContext(user));
-    return true;
+    await sendMessageKey(sock, jid, 'module3_code_expired', buildContext(freshUser));
+    return;
   }
 
   if (new Date(codeRow.expires_at) < new Date()) {
     await emailCodesService.markUsed(codeRow.id);
     await usersService.updateUserState(jid, 'main_menu');
-    await sendMessageKey(sock, jid, 'module3_creds_code_expired', buildContext(user));
-    return true;
+    await sendMessageKey(sock, jid, 'module3_code_expired', buildContext(freshUser));
+    return;
   }
 
-  if (text !== codeRow.code) {
+  if (String(code).trim() !== String(codeRow.code).trim()) {
     const updated = await emailCodesService.incrementAttempts(codeRow.id);
     const remaining = updated.max_attempts - updated.attempts;
 
     if (remaining <= 0) {
       await emailCodesService.markUsed(codeRow.id);
       await usersService.updateUserState(jid, 'main_menu');
-      await sendMessageKey(sock, jid, 'module3_creds_code_wrong_0', buildContext(user));
-      return true;
+      await sendMessageKey(sock, jid, 'module3_code_wrong_0', buildContext(freshUser));
+      return;
     }
 
     if (remaining === 1) {
-      await sendMessageKey(sock, jid, 'module3_creds_code_wrong_1', buildContext(user));
+      await sendMessageKey(sock, jid, 'module3_code_wrong_1', buildContext(freshUser), {
+        registered: !!freshUser.credentials_registered
+      });
+      await usersService.updateUserState(jid, 'module3_waiting_code_input');
     } else {
-      await sendMessageKey(sock, jid, 'module3_creds_code_wrong_2', buildContext(user));
+      await sendMessageKey(sock, jid, 'module3_code_wrong_2', buildContext(freshUser), {
+        registered: !!freshUser.credentials_registered
+      });
+      await usersService.updateUserState(jid, 'module3_waiting_code_input');
     }
-    return true;
+    return;
   }
 
   await emailCodesService.markUsed(codeRow.id);
-  await handleCodeSuccess(sock, jid, user);
+  await handleCodeSuccess(sock, jid, freshUser);
+}
+
+async function handleCodeInput(sock, jid, user, msg) {
+  const text = (sender.extractText(msg) || '').trim();
+  if (!text) return false;
+
+  if (text.toLowerCase() === '/cancelar') {
+    await usersService.updateUserState(jid, 'main_menu');
+    await sendMessageKey(sock, jid, 'module3_creds_cancelled', buildContext(user));
+    return true;
+  }
+
+  await validateCode(sock, jid, user, text);
   return true;
 }
 
-async function handleCodeSuccess(sock, jid, user) {
-  const { rows } = await db.query('SELECT * FROM users WHERE id = $1', [user.id]);
-  const freshUser = rows[0];
-  const password = freshUser.pending_credential_password || '';
+async function handleNativeFlowResponse(sock, jid, user, params) {
+  if (!params || typeof params !== 'object') return false;
 
-  try {
-    await sendCredentialsEmail(freshUser, password);
-  } catch (err) {
-    console.error('[module3] send creds email error:', err.message);
-    await sendMessageKey(sock, jid, 'module3_creds_email_error', buildContext(freshUser));
-    await usersService.updateUserState(jid, 'main_menu');
-    return;
+  if (params.action === 'resend') {
+    await handleResendCode(sock, jid, user);
+    return true;
   }
 
-  await db.query(
-    `UPDATE users SET credentials_registered = TRUE, email_verified = TRUE,
-       product_password = $1, pending_credential_password = NULL, updated_at = NOW()
-     WHERE id = $2`,
-    [password, user.id]
-  );
-
-  await usersService.updateUserState(jid, 'main_menu');
-  await sendMessageKey(sock, jid, 'module3_creds_success', buildContext(freshUser, {
-    maskedEmail: maskEmail(freshUser.email)
-  }));
-}
-
-async function handleResendCode(sock, jid, user) {
-  const { rows } = await db.query('SELECT * FROM users WHERE id = $1', [user.id]);
-  const freshUser = rows[0];
-  if (!freshUser.email) {
-    await usersService.updateUserState(jid, 'module3_credentials_email');
-    await sendMessageKey(sock, jid, 'module3_creds_prompt_email', buildContext(freshUser));
-    return;
+  if (params.code !== undefined) {
+    await validateCode(sock, jid, user, params.code);
+    return true;
   }
 
-  try {
-    const codeRow = await emailCodesService.generate(user.id);
-    await sendCodeEmail(freshUser, codeRow.code);
-    await usersService.updateUserState(jid, 'module3_credentials_code');
-    await sendMessageKey(sock, jid, 'module3_creds_code_resent', buildContext(freshUser, {
-      maskedEmail: maskEmail(freshUser.email)
-    }));
-    await sendMessageKey(sock, jid, 'module3_creds_code_prompt', buildContext(freshUser));
-  } catch (err) {
-    console.error('[module3] resend error:', err.message);
-    await sendMessageKey(sock, jid, 'module3_creds_email_error', buildContext(freshUser));
+  if (params.email !== undefined && (params.password !== undefined || params.senha !== undefined)) {
+    const password = params.password ?? params.senha ?? '';
+    const repeatPassword = params.repeat_password ?? params.repeatPassword ?? params.confirm_password ?? '';
+    const email = params.email;
+    const { rows } = await db.query('SELECT * FROM users WHERE id = $1', [user.id]);
+    const freshUser = rows[0] || user;
+    const isRegistered = !!(freshUser.credentials_registered && freshUser.email);
+    await processCredentialsSubmission(sock, jid, freshUser, password, isRegistered ? null : repeatPassword, email, isRegistered);
+    return true;
   }
+
+  return false;
 }
 
 async function handleCancelCredentials(sock, jid, user) {
   await db.query(
-    'UPDATE users SET pending_credential_password = NULL, updated_at = NOW() WHERE id = $1',
+    'UPDATE users SET pending_credential_password = NULL, pending_credential_email = NULL, pending_credential_password_repeat = NULL, updated_at = NOW() WHERE id = $1',
     [user.id]
   );
   await usersService.updateUserState(jid, 'main_menu');
   await sendMessageKey(sock, jid, 'module3_creds_cancelled', buildContext(user));
 }
 
-async function handleRecoveryViewProduct(sock, jid, user) {
-  if (!user.last_viewed_product_id) {
-    await sendMessageKey(sock, jid, 'module3_no_products', buildContext(user));
+async function handleRecoveryViewProduct(sock, jid, user, params) {
+  let productId = user.last_viewed_product_id;
+  if (params && params.product_id) {
+    const parsed = parseInt(params.product_id, 10);
+    if (Number.isFinite(parsed)) productId = parsed;
+  }
+  if (!productId) {
+    await showServicesList(sock, jid, user, 1);
     return;
   }
-  await showServiceDetails(sock, jid, user, user.last_viewed_product_id);
+  await showServiceDetails(sock, jid, user, productId);
 }
 
 function registerHandlers() {
@@ -576,23 +681,28 @@ function registerHandlers() {
     await handleViewCredentials(sock, jid, user);
   });
 
-  router.registerButton('module3_cancel_credentials', async (sock, jid, user) => {
-    await handleCancelCredentials(sock, jid, user);
+  router.registerButton('module3_validate_code', async (sock, jid, user) => {
+    await showCodeScreen(sock, jid, user);
   });
 
   router.registerButton('module3_resend_code', async (sock, jid, user) => {
     await handleResendCode(sock, jid, user);
   });
 
-  router.registerButton('module3_resend_prompt_code', async (sock, jid, user) => {
-    await usersService.updateUserState(jid, 'module3_credentials_code');
-    await sendMessageKey(sock, jid, 'module3_creds_code_prompt', buildContext(user, {
-      maskedEmail: maskEmail(user.email || '')
-    }));
+  router.registerButton('module3_waiting_creds_input', async (sock, jid, user) => {
+    await usersService.updateUserState(jid, 'module3_waiting_creds_input');
+  });
+
+  router.registerButton('module3_waiting_code_input', async (sock, jid, user) => {
+    await usersService.updateUserState(jid, 'module3_waiting_code_input');
+  });
+
+  router.registerButton('module3_cancel_credentials', async (sock, jid, user) => {
+    await handleCancelCredentials(sock, jid, user);
   });
 
   router.registerButton('module3_recovery_view_product', async (sock, jid, user) => {
-    await handleRecoveryViewProduct(sock, jid, user);
+    await handleRecoveryViewProduct(sock, jid, user, null);
   });
 
   router.registerButton('main_menu', async (sock, jid, user) => {
@@ -612,14 +722,15 @@ function registerHandlers() {
     await showServicesList(sock, jid, user, Number.isFinite(page) ? page : 1);
   });
 
-  router.registerMessage('module3_confirming_purchase', async (sock, jid, user, msg) => {
-    return false;
-  });
+  router.registerMessage('module3_waiting_creds_input', handleCredentialsInput);
+  router.registerMessage('module3_waiting_code_input', handleCodeInput);
 
-  router.registerMessage('module3_credentials_email', handleCredentialsEmail);
-  router.registerMessage('module3_credentials_password', handleCredentialsPassword);
-  router.registerMessage('module3_credentials_password_confirm', handleCredentialsPasswordConfirm);
-  router.registerMessage('module3_credentials_code', handleCredentialsCode);
+  router.registerPreMessage(async (sock, jid, user, msg) => {
+    const params = sender.getNativeFlowParams(msg);
+    if (!params) return false;
+    const handled = await handleNativeFlowResponse(sock, jid, user, params);
+    return handled;
+  });
 }
 
 async function init() {
