@@ -45,15 +45,23 @@ function buildGiftedButtons(buttons) {
         id: a.callback || btn.label,
         text: btn.label
       });
-    } else if (btn.type === 'link' && a.url) {
-      list.push({
-        name: 'cta_url',
-        buttonParamsJson: JSON.stringify({
-          display_text: btn.label,
-          url: a.url,
-          merchant_url: a.url
-        })
-      });
+    } else if (btn.type === 'link') {
+      const url = String(a.url || '').trim();
+      if (/^https?:\/\//i.test(url)) {
+        list.push({
+          name: 'cta_url',
+          buttonParamsJson: JSON.stringify({
+            display_text: btn.label,
+            url: url,
+            merchant_url: url
+          })
+        });
+      } else {
+        list.push({
+          id: a.callback || `link_missing_${btn.order_index}`,
+          text: btn.label
+        });
+      }
     } else if (btn.type === 'copy') {
       list.push({
         name: 'cta_copy',
