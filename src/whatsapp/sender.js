@@ -141,7 +141,8 @@ async function sendMessageWithButtons(sock, jid, text, buttons) {
     try {
       return await sock.sendMessage(jid, {
         text,
-        footer: '',
+        footer: 'Toque em um botão abaixo',
+        viewOnce: true,
         interactiveButtons: interactive
       });
     } catch (err) {
@@ -154,6 +155,7 @@ async function sendMessageWithButtons(sock, jid, text, buttons) {
     try {
       return await sock.sendMessage(jid, {
         text,
+        footer: 'Toque em um botão abaixo',
         templateButtons: template,
         viewOnce: true
       });
