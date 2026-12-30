@@ -8,6 +8,13 @@ const productsService = require('../services/products');
 let bot = null;
 let whatsapp = null;
 
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 function init(whatsappModule) {
   whatsapp = whatsappModule;
 
@@ -24,7 +31,10 @@ function init(whatsappModule) {
     bot.on('message', async (msg) => {
       console.log(`[telegram] chat_id=${msg.chat.id}`);
       try {
-        await bot.sendMessage(msg.chat.id, `Seu chat ID é: ${msg.chat.id}\n\nAdicione no .env: TELEGRAM_ADMIN_CHAT_ID=${msg.chat.id}`);
+        await bot.sendMessage(
+          msg.chat.id,
+          `Seu chat ID é: ${msg.chat.id}\n\nAdicione no .env: TELEGRAM_ADMIN_CHAT_ID=${msg.chat.id}`
+        );
       } catch {}
     });
     return;
@@ -34,15 +44,34 @@ function init(whatsappModule) {
 
   bot.onText(/\/start/, async (msg) => {
     if (!isAdmin(msg)) return;
-    await bot.sendMessage(adminId,
-      `🤖 *Bot Admin*\n\nStatus WhatsApp: *${whatsapp.getStatus()}*\n\nComandos:\n/connect - Conectar WhatsApp\n/status - Ver status\n/logout - Desconectar WhatsApp\n/settings - Listar configurações\n/set_setting <chave> <valor> - Atualizar configuração\n/messages - Listar mensagens cadastradas\n/edit_message <chave> <texto> - Editar mensagem (use \\n para quebra de linha)\n/products - Listar produtos\n/add_product nome|preco|estoque|emoji|url|categoria\n/edit_product id|campo|valor\n/delete_product id`,
-      { parse_mode: 'Markdown' }
+
+    const status = escapeHtml(whatsapp.getStatus());
+
+    await bot.sendMessage(
+      adminId,
+      `🤖 <b>Bot Admin</b>\n\nStatus WhatsApp: <b>${status}</b>\n\nComandos:\n` +
+        `<code>/connect</code> - Conectar WhatsApp\n` +
+        `<code>/status</code> - Ver status\n` +
+        `<code>/logout</code> - Desconectar WhatsApp\n` +
+        `<code>/settings</code> - Listar configurações\n` +
+        `<code>/set_setting &lt;chave&gt; &lt;valor&gt;</code> - Atualizar configuração\n` +
+        `<code>/messages</code> - Listar mensagens cadastradas\n` +
+        `<code>/edit_message &lt;chave&gt; &lt;texto&gt;</code> - Editar mensagem (use \\n para quebra de linha)\n` +
+        `<code>/products</code> - Listar produtos\n` +
+        `<code>/add_product nome|preco|estoque|emoji|url|categoria</code>\n` +
+        `<code>/edit_product id|campo|valor</code>\n` +
+        `<code>/delete_product id</code>`,
+      { parse_mode: 'HTML' }
     );
   });
 
   bot.onText(/\/status/, async (msg) => {
     if (!isAdmin(msg)) return;
-    await bot.sendMessage(adminId, `Status WhatsApp: *${whatsapp.getStatus()}*`, { parse_mode: 'Markdown' });
+    await bot.sendMessage(
+      adminId,
+      `Status WhatsApp: <b>${escapeHtml(whatsapp.getStatus())}</b>`,
+      { parse_mode: 'HTML' }
+    );
   });
 
   bot.onText(/\/connect/, async (msg) => {
@@ -51,7 +80,7 @@ function init(whatsappModule) {
     try {
       await whatsapp.start();
     } catch (err) {
-      await bot.sendMessage(adminId, `❌ Erro: ${err.message}`);
+      await bot.sendMessage(adminId, `❌ Erro: ${escapeHtml(err.message)}`, { parse_mode: 'HTML' });
     }
   });
 
@@ -63,7 +92,7 @@ function init(whatsappModule) {
         await sock.logout();
         await bot.sendMessage(adminId, '✅ Desconectado.');
       } catch (err) {
-        await bot.sendMessage(adminId, `❌ Erro: ${err.message}`);
+        await bot.sendMessage(adminId, `❌ Erro: ${escapeHtml(err.message)}`, { parse_mode: 'HTML' });
       }
     } else {
       await bot.sendMessage(adminId, '⚠️ Não conectado.');
@@ -73,8 +102,10 @@ function init(whatsappModule) {
   bot.onText(/\/settings/, async (msg) => {
     if (!isAdmin(msg)) return;
     const { rows } = await db.query('SELECT key, value FROM settings ORDER BY key ASC');
-    const text = rows.map((r) => `• *${r.key}* = ${r.value}`).join('\n') || '(vazio)';
-    await bot.sendMessage(adminId, `⚙️ *Configurações*\n\n${text}`, { parse_mode: 'Markdown' });
+    const text = rows.length
+      ? rows.map((r) => `• <code>${escapeHtml(r.key)}</code> = ${escapeHtml(r.value)}`).join('\n')
+      : '(vazio)';
+    await bot.sendMessage(adminId, `⚙️ <b>Configurações</b>\n\n${text}`, { parse_mode: 'HTML' });
   });
 
   bot.onText(/\/set_setting (\S+) ([\s\S]+)/, async (msg, match) => {
@@ -82,25 +113,38 @@ function init(whatsappModule) {
     const key = match[1];
     const value = match[2].trim();
     await messagesService.setSetting(key, value);
-    await bot.sendMessage(adminId, `✅ setting *${key}* atualizado.`, { parse_mode: 'Markdown' });
+    await bot.sendMessage(
+      adminId,
+      `✅ setting <code>${escapeHtml(key)}</code> atualizado.`,
+      { parse_mode: 'HTML' }
+    );
   });
 
   bot.onText(/\/messages/, async (msg) => {
     if (!isAdmin(msg)) return;
     const { rows } = await db.query('SELECT key FROM messages ORDER BY key ASC');
-    const text = rows.map((r) => `• ${r.key}`).join('\n') || '(vazio)';
-    await bot.sendMessage(adminId, `📝 *Mensagens*\n\n${text}`, { parse_mode: 'Markdown' });
+    const text = rows.length
+      ? rows.map((r) => `• <code>${escapeHtml(r.key)}</code>`).join('\n')
+      : '(vazio)';
+    await bot.sendMessage(adminId, `📝 <b>Mensagens</b>\n\n${text}`, { parse_mode: 'HTML' });
   });
 
   bot.onText(/\/edit_message (\S+) ([\s\S]+)/, async (msg, match) => {
     if (!isAdmin(msg)) return;
     const key = match[1];
     const text = match[2].replace(/\\n/g, '\n');
-    const { rowCount } = await db.query('UPDATE messages SET text = $1, updated_at = NOW() WHERE key = $2', [text, key]);
+    const { rowCount } = await db.query(
+      'UPDATE messages SET text = $1, updated_at = NOW() WHERE key = $2',
+      [text, key]
+    );
     if (rowCount === 0) {
-      await bot.sendMessage(adminId, `⚠️ Mensagem '${key}' não encontrada.`);
+      await bot.sendMessage(adminId, `⚠️ Mensagem '${escapeHtml(key)}' não encontrada.`, {
+        parse_mode: 'HTML'
+      });
     } else {
-      await bot.sendMessage(adminId, `✅ Mensagem '${key}' atualizada.`);
+      await bot.sendMessage(adminId, `✅ Mensagem '${escapeHtml(key)}' atualizada.`, {
+        parse_mode: 'HTML'
+      });
     }
   });
 
@@ -111,15 +155,28 @@ function init(whatsappModule) {
       await bot.sendMessage(adminId, 'Nenhum produto cadastrado.');
       return;
     }
-    const lines = products.map((p) => `#${p.id} • ${p.emoji || ''} *${p.name}*\n  R$ ${Number(p.price).toFixed(2).replace('.', ',')} | Estoque: ${p.stock - p.stock_reserved}\n  ${p.activation_url || '-'}`);
-    await bot.sendMessage(adminId, `📦 *Produtos*\n\n${lines.join('\n\n')}`, { parse_mode: 'Markdown' });
+    const lines = products.map((p) => {
+      const available = Number(p.stock) - Number(p.stock_reserved);
+      const price = Number(p.price).toFixed(2).replace('.', ',');
+      return (
+        `#${p.id} • ${escapeHtml(p.emoji || '')} <b>${escapeHtml(p.name)}</b>\n` +
+        `  R$ ${price} | Estoque: ${available}\n` +
+        `  ${escapeHtml(p.activation_url || '-')}`
+      );
+    });
+    await bot.sendMessage(adminId, `📦 <b>Produtos</b>\n\n${lines.join('\n\n')}`, {
+      parse_mode: 'HTML'
+    });
   });
 
   bot.onText(/\/add_product (.+)/, async (msg, match) => {
     if (!isAdmin(msg)) return;
     const parts = match[1].split('|').map((s) => s.trim());
     if (parts.length < 3) {
-      await bot.sendMessage(adminId, '❌ Formato: /add_product nome|preco|estoque|emoji|url|categoria');
+      await bot.sendMessage(
+        adminId,
+        '❌ Formato: /add_product nome|preco|estoque|emoji|url|categoria'
+      );
       return;
     }
     const [name, priceStr, stockStr, emoji, url, category] = parts;
@@ -131,12 +188,21 @@ function init(whatsappModule) {
     }
     try {
       const prod = await productsService.create({
-        name, emoji: emoji || null, price, stock,
-        description: null, activation_url: url || null, category: category || null
+        name,
+        emoji: emoji || null,
+        price,
+        stock,
+        description: null,
+        activation_url: url || null,
+        category: category || null
       });
-      await bot.sendMessage(adminId, `✅ Produto #${prod.id} *${prod.name}* criado.`, { parse_mode: 'Markdown' });
+      await bot.sendMessage(
+        adminId,
+        `✅ Produto #${prod.id} <b>${escapeHtml(prod.name)}</b> criado.`,
+        { parse_mode: 'HTML' }
+      );
     } catch (err) {
-      await bot.sendMessage(adminId, `❌ Erro: ${err.message}`);
+      await bot.sendMessage(adminId, `❌ Erro: ${escapeHtml(err.message)}`, { parse_mode: 'HTML' });
     }
   });
 
@@ -159,10 +225,12 @@ function init(whatsappModule) {
       if (!prod) {
         await bot.sendMessage(adminId, `⚠️ Produto #${id} não encontrado.`);
       } else {
-        await bot.sendMessage(adminId, `✅ Produto #${id} atualizado (${field}).`);
+        await bot.sendMessage(adminId, `✅ Produto #${id} atualizado (${escapeHtml(field)}).`, {
+          parse_mode: 'HTML'
+        });
       }
     } catch (err) {
-      await bot.sendMessage(adminId, `❌ Erro: ${err.message}`);
+      await bot.sendMessage(adminId, `❌ Erro: ${escapeHtml(err.message)}`, { parse_mode: 'HTML' });
     }
   });
 
@@ -173,7 +241,7 @@ function init(whatsappModule) {
       await productsService.remove(id);
       await bot.sendMessage(adminId, `✅ Produto #${id} desativado.`);
     } catch (err) {
-      await bot.sendMessage(adminId, `❌ Erro: ${err.message}`);
+      await bot.sendMessage(adminId, `❌ Erro: ${escapeHtml(err.message)}`, { parse_mode: 'HTML' });
     }
   });
 
@@ -181,10 +249,14 @@ function init(whatsappModule) {
     try {
       const base64 = qrDataUrl.replace(/^data:image\/png;base64,/, '');
       const buffer = Buffer.from(base64, 'base64');
-      await bot.sendPhoto(adminId, buffer, { caption: '📱 Escaneie o QR Code para conectar o WhatsApp.' });
+      await bot.sendPhoto(adminId, buffer, {
+        caption: '📱 Escaneie o QR Code para conectar o WhatsApp.'
+      });
     } catch (err) {
       console.error('[telegram] QR image error:', err.message);
-      try { await bot.sendMessage(adminId, `📱 QR Code:\n\n${qrString}`); } catch {}
+      try {
+        await bot.sendMessage(adminId, `📱 QR Code:\n\n${qrString}`);
+      } catch {}
     }
   });
 
