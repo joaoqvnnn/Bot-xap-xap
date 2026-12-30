@@ -1,0 +1,34 @@
+// src/index.js
+const fs = require('fs');
+const db = require('./database');
+const config = require('./config/env');
+const whatsapp = require('./whatsapp/connection');
+const telegram = require('./telegram/admin');
+const module1 = require('./modules/module1');
+
+async function main() {
+  console.log('[boot] iniciando...');
+
+  await db.init();
+  console.log('[boot] banco pronto');
+
+  telegram.init(whatsapp);
+
+  whatsapp.setMessageHandler(async (sock, msg) => {
+    await module1.handleMessage(sock, msg);
+  });
+
+  if (fs.existsSync(config.waSessionDir) && fs.readdirSync(config.waSessionDir).length > 0) {
+    console.log('[boot] sessão existente encontrada, conectando...');
+    await whatsapp.start();
+  } else {
+    console.log('[boot] sem sessão. Use /connect no Telegram.');
+  }
+
+  console.log('[boot] pronto');
+}
+
+main().catch((err) => {
+  console.error('[boot] fatal:', err);
+  process.exit(1);
+});
