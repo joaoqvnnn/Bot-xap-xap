@@ -14,6 +14,7 @@ async function replaceVariables(text, context) {
     '{SALDO_ATUAL}': context.balance || '0,00',
     '{SALDO_BONUS}': context.bonusBalance || '0,00',
     '{NOVO_SALDO}': context.newBalance || '0,00',
+    '{SALDO_RESTANTE}': context.newBalance || context.saldoRestante || '0,00',
     '{NOVO_BONUS}': context.newBonus || '0,00',
     '{SALDO_COMISSAO}': context.commissionBalance || '0,00',
     '{ID_DA_COMPRA}': context.purchaseId || '',
@@ -42,7 +43,10 @@ async function replaceVariables(text, context) {
     '{VALOR_COMISSAO}': context.valorComissao || '',
     '{QTD_MARCADOS}': String(context.qtdMarcados || 0),
     '{QTD_ATIVOS}': String(context.qtdAtivos || 0),
-    '{PRODUCT_LIST}': context.productList || '(nenhum)'
+    '{PRODUCT_LIST}': context.productList || '(nenhum)',
+    '{VALOR_MINIMO_BONUS}': context.valorMinimoBonus || '',
+    '{VALOR_MAXIMO_BONUS}': context.valorMaximoBonus || '',
+    '{VALOR_RESGATADO}': context.valorResgatado || ''
   };
 
   let result = text;
