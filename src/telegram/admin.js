@@ -61,6 +61,7 @@ function init(whatsappModule) {
         `<code>/logout</code> - Desconectar WhatsApp\n` +
         `<code>/setgrupo &lt;link ou JID&gt;</code> - Configurar grupo\n` +
         `<code>/setcanal &lt;link ou JID&gt;</code> - Configurar canal\n` +
+        `<code>/setflow &lt;services|recovery|credentials|code&gt; &lt;flow_id&gt;</code> - Configurar Flow ID\n` +
         `<code>/settings</code> - Listar configurações\n` +
         `<code>/set_setting &lt;chave&gt; &lt;valor&gt;</code> - Atualizar configuração\n` +
         `<code>/messages</code> - Listar mensagens cadastradas\n` +
@@ -228,6 +229,29 @@ function init(whatsappModule) {
         { parse_mode: 'HTML' }
       );
     }
+  });
+
+  bot.onText(/^\/setflow\s+(\S+)\s+(\S+)$/, async (msg, match) => {
+    if (!isAdmin(msg)) return;
+    const type = match[1].toLowerCase();
+    const flowId = match[2].trim();
+    const map = {
+      services: 'flow_services_id',
+      recovery: 'flow_recovery_id',
+      credentials: 'flow_credentials_id',
+      code: 'flow_code_id'
+    };
+    const key = map[type];
+    if (!key) {
+      await bot.sendMessage(adminId, '❌ Tipo inválido. Use: services, recovery, credentials ou code.');
+      return;
+    }
+    await messagesService.setSetting(key, flowId);
+    await bot.sendMessage(
+      adminId,
+      `✅ <code>${escapeHtml(key)}</code> = <code>${escapeHtml(flowId)}</code>`,
+      { parse_mode: 'HTML' }
+    );
   });
 
   bot.onText(/\/settings/, async (msg) => {
