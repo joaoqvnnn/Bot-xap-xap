@@ -42,8 +42,8 @@ async function run() {
       for (const btn of restrictedButtons) {
         await client.query(
           `INSERT INTO buttons (message_key, label, type, action_data, order_index)
-           SELECT $1, $2, $3, $4::jsonb, $5
-           WHERE NOT EXISTS (SELECT 1 FROM buttons WHERE message_key = $1 AND label = $2)`,
+           SELECT $1::text, $2::text, $3::text, $4::jsonb, $5::int
+           WHERE NOT EXISTS (SELECT 1 FROM buttons WHERE message_key = $1::text AND label = $2::text)`,
           [msgKey, btn.label, btn.type, JSON.stringify(btn.action_data), btn.order_index]
         );
       }
@@ -61,8 +61,8 @@ async function run() {
     for (const btn of welcomeButtons) {
       await client.query(
         `INSERT INTO buttons (message_key, label, type, action_data, order_index)
-         SELECT $1, $2, $3, $4::jsonb, $5
-         WHERE NOT EXISTS (SELECT 1 FROM buttons WHERE message_key = $1 AND label = $2)`,
+         SELECT $1::text, $2::text, $3::text, $4::jsonb, $5::int
+         WHERE NOT EXISTS (SELECT 1 FROM buttons WHERE message_key = $1::text AND label = $2::text)`,
         ['welcome', btn.label, btn.type, JSON.stringify(btn.action_data), btn.order_index]
       );
     }
