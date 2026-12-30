@@ -1,6 +1,12 @@
 // src/services/products.js
 const db = require('../database');
 
+let stockReplenishHook = null;
+
+function setStockReplenishHook(fn) {
+  stockReplenishHook = fn;
+}
+
 async function getAllActive() {
   const { rows } = await db.query('SELECT * FROM products WHERE is_active = TRUE ORDER BY id ASC');
   return rows;
@@ -21,6 +27,8 @@ async function create({ name, emoji, price, stock, description, activation_url, 
 }
 
 async function update(id, fields) {
+  const before = await getById(id);
+
   const sets = [];
   const values = [];
   let i = 1;
@@ -33,7 +41,21 @@ async function update(id, fields) {
     `UPDATE products SET ${sets.join(', ')}, updated_at = NOW() WHERE id = $${i} RETURNING *`,
     values
   );
-  return rows[0] || null;
+  const after = rows[0] || null;
+
+  if (after && before && fields.stock !== undefined && stockReplenishHook) {
+    try {
+      const availableBefore = Number(before.stock) - Number(before.stock_reserved);
+      const availableAfter = Number(after.stock) - Number(after.stock_reserved);
+      if (availableBefore <= 0 && availableAfter > 0) {
+        await stockReplenishHook(id);
+      }
+    } catch (err) {
+      console.error('[products] replenish hook error:', err.message);
+    }
+  }
+
+  return after;
 }
 
 async function remove(id) {
@@ -67,4 +89,14 @@ async function confirmStock(id) {
   );
 }
 
-module.exports = { getAllActive, getById, create, update, remove, reserveStock, releaseStock, confirmStock };
+module.exports = {
+  getAllActive,
+  getById,
+  create,
+  update,
+  remove,
+  reserveStock,
+  releaseStock,
+  confirmStock,
+  setStockReplenishHook
+};
