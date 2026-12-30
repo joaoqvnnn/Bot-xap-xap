@@ -1,10 +1,17 @@
 // src/services/products.js
 const db = require('../database');
 
-let stockReplenishHook = null;
+const stockReplenishHooks = [];
+
+function addStockReplenishHook(fn) {
+  if (typeof fn === 'function' && !stockReplenishHooks.includes(fn)) {
+    stockReplenishHooks.push(fn);
+  }
+}
 
 function setStockReplenishHook(fn) {
-  stockReplenishHook = fn;
+  stockReplenishHooks.length = 0;
+  if (typeof fn === 'function') stockReplenishHooks.push(fn);
 }
 
 async function getAllActive() {
@@ -23,7 +30,19 @@ async function create({ name, emoji, price, stock, description, activation_url, 
      VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
     [name, emoji, price, stock, description, activation_url, category]
   );
-  return rows[0];
+  const product = rows[0] || null;
+
+  if (product && Number(product.stock) > 0 && stockReplenishHooks.length) {
+    for (const hook of stockReplenishHooks) {
+      try {
+        await hook(product.id);
+      } catch (err) {
+        console.error('[products] create hook error:', err.message);
+      }
+    }
+  }
+
+  return product;
 }
 
 async function update(id, fields) {
@@ -43,15 +62,17 @@ async function update(id, fields) {
   );
   const after = rows[0] || null;
 
-  if (after && before && fields.stock !== undefined && stockReplenishHook) {
-    try {
-      const availableBefore = Number(before.stock) - Number(before.stock_reserved);
-      const availableAfter = Number(after.stock) - Number(after.stock_reserved);
-      if (availableBefore <= 0 && availableAfter > 0) {
-        await stockReplenishHook(id);
+  if (after && before && fields.stock !== undefined && stockReplenishHooks.length) {
+    const availableBefore = Number(before.stock) - Number(before.stock_reserved);
+    const availableAfter = Number(after.stock) - Number(after.stock_reserved);
+    if (availableBefore <= 0 && availableAfter > 0) {
+      for (const hook of stockReplenishHooks) {
+        try {
+          await hook(id);
+        } catch (err) {
+          console.error('[products] replenish hook error:', err.message);
+        }
       }
-    } catch (err) {
-      console.error('[products] replenish hook error:', err.message);
     }
   }
 
@@ -98,5 +119,6 @@ module.exports = {
   reserveStock,
   releaseStock,
   confirmStock,
+  addStockReplenishHook,
   setStockReplenishHook
 };
