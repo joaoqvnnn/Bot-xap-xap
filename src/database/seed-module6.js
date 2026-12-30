@@ -22,9 +22,9 @@ async function run() {
     for (const btn of buttons) {
       await client.query(
         `INSERT INTO buttons (message_key, label, type, action_data, order_index)
-         SELECT $1, $2, $3, $4::jsonb, $5
+         SELECT $1::text, $2::text, $3::text, $4::jsonb, $5::int
          WHERE NOT EXISTS (
-           SELECT 1 FROM buttons WHERE message_key = $1 AND order_index = $5
+           SELECT 1 FROM buttons WHERE message_key = $1::text AND order_index = $5::int
          )`,
         ['support_contact', btn.label, btn.type, JSON.stringify(btn.action_data), btn.order_index]
       );
