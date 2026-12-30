@@ -54,8 +54,8 @@ async function handleVerifyClick(sock, jid, user) {
     const groupJid = await messagesService.getSetting('group_jid');
     const channelJid = await messagesService.getSetting('channel_jid');
 
-    const inGroup = await verificationService.isUserInGroup(sock, groupJid, jid);
-    const inChannel = await verificationService.isUserInChannel(sock, channelJid, jid);
+    const inGroup = await verificationService.isUserInGroup(sock, groupJid, jid, user.phone_number);
+    const inChannel = await verificationService.isUserInChannel(sock, channelJid, jid, user.phone_number);
 
     const ctx = buildContext(user);
 
@@ -104,13 +104,19 @@ async function handleMessage(sock, msg) {
   console.log(`[module1] handleMessage jid=${jid}`);
 
   const pushName = msg.pushName || '';
-  const phoneNumber = jid.replace(/@.*$/, '').replace(/:\d+$/, '');
+  const altJid = msg.key?.senderPn || msg.key?.remoteJidAlt || '';
+  const phoneNumber = altJid
+    ? altJid.replace(/@.*$/, '').replace(/:\d+$/, '')
+    : jid.replace(/@.*$/, '').replace(/:\d+$/, '');
 
   let user = await usersService.getUserByJid(jid);
   if (!user) {
     user = await usersService.createUser(jid, pushName, phoneNumber);
     console.log(`[module1] novo usuário criado: ${jid}`);
-  } else if (pushName && user.push_name !== pushName) {
+  } else if (
+    (pushName && user.push_name !== pushName) ||
+    (phoneNumber && !phoneNumber.includes('@lid') && user.phone_number !== phoneNumber)
+  ) {
     user = await usersService.createUser(jid, pushName, phoneNumber);
   }
 
