@@ -13,9 +13,18 @@ const emailService = require('../services/email');
 const recovery = require('../services/productRecovery');
 
 const PAGE_SIZE = 8;
-let commissionHook = null;
+const purchaseCompleteHooks = [];
 
-function setCommissionHook(fn) { commissionHook = fn; }
+function addPurchaseCompleteHook(fn) {
+  if (typeof fn === 'function' && !purchaseCompleteHooks.includes(fn)) {
+    purchaseCompleteHooks.push(fn);
+  }
+}
+
+function setCommissionHook(fn) {
+  purchaseCompleteHooks.length = 0;
+  if (typeof fn === 'function') purchaseCompleteHooks.push(fn);
+}
 
 function formatBRL(v) {
   return Number(v).toFixed(2).replace('.', ',');
@@ -292,11 +301,18 @@ async function handleConfirmPurchase(sock, jid, user) {
     const finalButtons = await resolveButtons(buttons, ctx);
     await sender.sendMessageWithButtons(sock, jid, text, finalButtons);
 
-    if (commissionHook) {
+    const payload = {
+      userId: user.id,
+      productId: product.id,
+      product,
+      amount: product.price,
+      operationType: 'Compra de Assinatura'
+    };
+    for (const hook of purchaseCompleteHooks) {
       try {
-        await commissionHook(user.id, 'Compra de Assinatura', product.price);
+        await hook(payload);
       } catch (err) {
-        console.error('[module3] commission hook error:', err.message);
+        console.error('[module3] purchase hook error:', err.message);
       }
     }
   } catch (err) {
@@ -623,4 +639,10 @@ async function init() {
   console.log('[module3] inicializado');
 }
 
-module.exports = { init, sendMessageKey, buildContext, setCommissionHook };
+module.exports = {
+  init,
+  sendMessageKey,
+  buildContext,
+  addPurchaseCompleteHook,
+  setCommissionHook
+};
