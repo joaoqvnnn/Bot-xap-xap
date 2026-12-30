@@ -6,7 +6,7 @@
     "start": "node src/index.js"
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "^7.4.0",
+    "@whiskeysockets/baileys": "^7.2.4",
     "dotenv": "^16.4.5",
     "gifted-btns": "^1.0.2",
     "node-telegram-bot-api": "^0.66.0",
